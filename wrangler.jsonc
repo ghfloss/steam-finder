@@ -1,1 +1,16 @@
-{"name":"steam-finder","main":"worker.js","compatibility_date":"2026-12-01","assets":{"directory":"./public","binding":"ASSETS","run_worker_first":true}}
+{
+  "name": "steam-finder",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "keep_vars": true,
+  "secrets": {
+    "required": [
+      "STEAM_API_KEY"
+    ]
+  }
+}
