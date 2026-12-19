@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict'),fs=require('fs');
+const h=fs.readFileSync('achievements.html','utf8'),js=h.match(/<script>([\s\S]*?)<\/script>/)[1];
+const apiCode=js.slice(js.indexOf('async function api('),js.indexOf('function notice('));let prompt='';
+const api=new Function('generateLocal',apiCode+';return api')(async(body)=>{prompt=body.prompt;return {response:JSON.stringify({items:[{i:0,status:'blocked',reason:'Passou um marco sem retorno.',confidence:'alta'},{i:1,status:'blocked',reason:'Não tenho certeza.',confidence:'baixa'}]})}});
+(async()=>{const results=await api('story',{game:'Teste',model:'qwen',story:'Capítulo 4',rows:[{title:'A'},{title:'B'}]});assert.equal(results[0].status,'blocked');assert.equal(results[1].status,'unknown');assert(!Object.hasOwn(results[0],'summary'));assert(prompt.includes('NÃO gere guias'));assert(prompt.includes('Capítulo 4'));
+const code=js.slice(js.indexOf('async function analyze(rows'),js.indexOf("$('stopBtn').onclick"));
+const stored=Object.freeze({A:Object.freeze({summary:'guia salvo',tutorial:['passo salvo'],score:2})});
+const state={game:{id:'123',name:'Teste'},analysis:Object.freeze({'123':stored}),story:{'123':{stage:'Capítulo 4',version:2,results:{}}},models:['qwen'],model:'qwen',busy:false};const original=JSON.stringify(state.analysis),calls=[];const els={};const $=id=>els[id]??={classList:{add(){},remove(){}}};
+const run=new Function('state','$','txt','render','notice','settings','progressKey','api','save','guideClean','persistGuideLocal','writeAccountGuides','startStory','let activeAnalysis=null,queuedStory=null;'+code+';return analyze');
+const wrong=()=>{throw Error('Guia não deveria ser alterado')};const job=run(state,$,()=>{},()=>{},()=>{},()=>{},()=>String('123'),async(path,data)=>{assert.equal(path,'story');calls.push(data.rows.length);return data.rows.map((row,i)=>({i,status:'blocked',reason:'Marco irreversível',confidence:'alta'}))},()=>{},wrong,wrong,wrong,wrong);
+await job(['A','B','C','D','E'].map(id=>({id})),'Capítulo 4');assert.deepEqual(calls,[4,1]);assert.equal(JSON.stringify(state.analysis),original);assert.equal(Object.keys(state.story['123'].results).length,5);assert.equal(state.busy,false);console.log('Avaliação separada, lotes, classificação cautelosa e guias integralmente preservados: OK')})().catch(e=>{console.error(e);process.exit(1)})
