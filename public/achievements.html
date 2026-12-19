@@ -856,7 +856,7 @@ $('storyInput').addEventListener('input',()=>{$('storyInput').title=$('storyInpu
 $('storyInput').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&!$('storyApply').disabled){e.preventDefault();$('storyApply').click()}});
 function syncAccount(profile){state.accountId=profile?.authenticated?profile.steamid:'';if(state.accountId){$('steamid').value=state.accountId;$('steamid').readOnly=true}if(state.game&&!state.loading){storyPanel();if(storyData()?.stage&&$('sort').value==='easy')$('sort').value='near';render();refreshSyncStatus();void syncAchievements().finally(autoDescribe)}}
 window.addEventListener('steamhub:session',e=>syncAccount(e.detail));if(window.steamHubSession)syncAccount(window.steamHubSession);
-const last=read('sc-last',null);if(last){$('query').value=last.name;loadGame(last)}
+const last=read('sc-last',null),requested=new URLSearchParams(location.search),requestedId=requested.get('appid'),requestedName=requested.get('name');if(/^\d{1,10}$/.test(requestedId||'')&&requestedName){const g={id:requestedId,name:requestedName.slice(0,160),image:'https://cdn.cloudflare.steamstatic.com/steam/apps/'+requestedId+'/header.jpg'};$('query').value=g.name;loadGame(g);history.replaceState(null,'',location.pathname)}else if(last){$('query').value=last.name;loadGame(last)}
 void models();
 </script></body></html>
 
