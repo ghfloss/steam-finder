@@ -20,8 +20,8 @@ A interface nunca recebe a chave Steam. A raridade não é uma medida exata de d
 
 ### Ollama no computador do usuário
 
-A página de conquistas usa exclusivamente http://127.0.0.1:11434 para a IA;
-nenhum prompt é encaminhado ao Cloudflare. Em Configurações, copie a origem
+Ao selecionar Ollama, a página de conquistas usa http://127.0.0.1:11434 para a IA;
+nesse modo nenhum prompt é encaminhado ao Cloudflare. Em Configurações, copie a origem
 HTTPS do site e adicione à variável de usuário OLLAMA_ORIGINS do Windows
 (preserve origens anteriores, separadas por vírgulas). Saia do Ollama pela
 bandeja, reabra, clique em Detectar modelos e permita o acesso local solicitado
@@ -49,3 +49,7 @@ da Steam; autenticar não dá acesso automático a jogos privados.
 
 ## Guias de IA persistentes
 A configuração cria automaticamente o Durable Object SQLite `GuideStore` no deploy, usando a migração `guide_store_v1`. Cada objeto isola uma conta Steam e um AppID. A API não recebe a chave Steam no navegador. O guia é inserido apenas se não existir; a ação "Atualizar IA" é a única que permite substituí-lo. Avaliar a história grava os estados separadamente e não altera orientações existentes. O navegador salva uma cópia por jogo (inclusive para visitantes; se o servidor estiver indisponível, ela é mantida). Entrar com Steam permite recuperar e migrar os guias locais para a conta. D1 é alternativa quando explicitamente vinculado e o Durable Object não está disponível. A aplicação mantém as análises no PC e envia apenas os guias resultantes para armazenamento. O deploy deve aplicar a migração; não remova a classe ou sua migração após publicar.
+
+
+### Google Gemini (opcional)
+Nas configurações de IA, escolha Google Gemini, entre com a conta Steam e crie uma chave em https://aistudio.google.com/apikey. Cole a chave e clique em Validar e salvar chave. A credencial fica criptografada com AES-GCM em um Durable Object isolado por conta, usando o segredo de sessão existente para derivar a chave de criptografia. O navegador recebe apenas o estado da configuração e a lista de modelos. Se o segredo do servidor for rotacionado, cadastre novamente a chave. A opção Remover chave apaga a credencial salva. A API Gemini recebe os prompts de conquistas/rota quando selecionada; confira as cotas e preços do projeto Google, pois a camada gratuita é limitada. Ollama continua disponível e os guias salvos são independentes do provedor.
