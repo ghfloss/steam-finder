@@ -196,8 +196,14 @@ async function guideLibrary(request,u,env,json){
 
 // SQLite-backed Durable Object. One isolated store per verified Steam account and game.
 export class GuideStore {
-  constructor(ctx){this.sql=ctx.storage.sql;this.sql.exec("CREATE TABLE IF NOT EXISTS guides (achievement_id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated INTEGER NOT NULL)")}
+  constructor(ctx){this.storage=ctx.storage;this.sql=ctx.storage.sql;this.sql.exec("CREATE TABLE IF NOT EXISTS guides (achievement_id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated INTEGER NOT NULL)")}
   async fetch(request){
+    if(new URL(request.url).pathname==='/gemini-credential'){
+      if(request.method==='GET')return Response.json((await this.storage.get('gemini-credential'))||null);
+      if(request.method==='PUT'){await this.storage.put('gemini-credential',await request.json());return Response.json({ok:true})}
+      if(request.method==='DELETE'){await this.storage.delete('gemini-credential');return Response.json({ok:true})}
+      return new Response(null,{status:405});
+    }
     if(request.method==='POST'){
       const entries=await request.json(),now=Date.now();
       const guides=[];
@@ -212,6 +218,54 @@ export class GuideStore {
     const rows=this.sql.exec("SELECT achievement_id,payload,updated FROM guides").toArray();
     return Response.json({storage:'account',guides:rows.map(r=>({id:r.achievement_id,guide:JSON.parse(r.payload),updatedAt:r.updated}))});
   }
+}
+
+// Gemini credentials belong to the authenticated account, encrypted at rest in its own Durable Object.
+const GEMINI_ROOT='https://generativelanguage.googleapis.com/v1beta/';
+async function geminiEncryptionKey(env){const material=await crypto.subtle.sign('HMAC',await authKey(env,'gemini-credential-v1'),textEncoder.encode('AES-GCM encryption key'));return crypto.subtle.importKey('raw',material,{name:'AES-GCM'},false,['encrypt','decrypt'])}
+async function sealGemini(env,steamid,key){const iv=crypto.getRandomValues(new Uint8Array(12)),cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:textEncoder.encode(steamid)},await geminiEncryptionKey(env),textEncoder.encode(key));return {iv:b64url(iv),cipher:b64url(new Uint8Array(cipher))}}
+async function openGemini(env,steamid,record){const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64url(record.iv),additionalData:textEncoder.encode(steamid)},await geminiEncryptionKey(env),unb64url(record.cipher));return new TextDecoder().decode(plain)}
+function geminiModelNames(models){return Array.from(new Set((Array.isArray(models)?models:[]).filter(m=>m.supportedGenerationMethods?.includes('generateContent')&&/^models\/gemini-[a-z0-9.-]+$/.test(m.name||'')&&!/(?:image|audio|tts|live|embedding|research|robotics|transcribe|omni)/i.test(m.name)).map(m=>m.name.slice(7)))).slice(0,60)}
+function geminiFailure(status){const messages={400:'O Gemini recusou a solicitação. Confira a chave e o modelo selecionado.',401:'A chave do Google Gemini não foi aceita.',403:'A chave ou o projeto não tem acesso ao Gemini. Confira as permissões no Google AI Studio.',404:'Modelo indisponível. Atualize a lista de modelos nas configurações.',429:'O limite de uso do Gemini foi atingido. Confira a cota no Google AI Studio; nenhuma troca automática de modelo será feita.',500:'O Google Gemini está temporariamente indisponível.',503:'O Google Gemini está temporariamente indisponível.'};return messages[status]||'O Google Gemini não respondeu corretamente.'}
+async function geminiRequest(path,key,body){
+ const response=await fetch(GEMINI_ROOT+path,{method:body?'POST':'GET',headers:{'x-goog-api-key':key,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'manual',signal:AbortSignal.timeout(100000)});
+ // Do not expose upstream payloads/errors, URLs with secrets, or request headers.
+ if(!response.ok){await response.body?.cancel();const error=Error(geminiFailure(response.status));error.status=[400,401,403,404,429,503].includes(response.status)?response.status:502;throw error}return response.json()
+}
+async function listGeminiModels(key){let names=[],pageToken='';for(let i=0;i<3;i++){const params=new URLSearchParams({pageSize:'100'});if(pageToken)params.set('pageToken',pageToken);const data=await geminiRequest('models?'+params,key);names.push(...geminiModelNames(data.models));pageToken=typeof data.nextPageToken==='string'?data.nextPageToken:'';if(!pageToken)break}return [...new Set(names)].slice(0,60)}
+function unpackGemini(data){const c=data?.candidates?.[0];if(!c||!Array.isArray(c.content?.parts))throw Error('O Gemini não retornou uma resposta utilizável.');const response=c.content.parts.filter(p=>!p.thought&&typeof p.text==='string').map(p=>p.text).join('');if(!response.trim())throw Error('O Gemini não retornou texto. Tente outro modelo disponível.');return {response,done_reason:c.finishReason==='MAX_TOKENS'?'length':'stop'}}
+async function geminiRoute(request,u,env,json){
+ const session=await sessionFrom(request,env);if(!session)return json({error:'Entre com sua conta Steam para salvar e usar a chave do Gemini.'},401);
+ if(!env.GUIDE_STORE||!authSecret(env))return json({error:'Armazenamento seguro de chaves indisponível.'},503);
+ if(u.protocol!=='https:')return json({error:'A configuração do Gemini exige HTTPS.'},400);
+ if(request.method!=='GET'&&request.headers.get('Origin')!==u.origin)return json({error:'Origem inválida.'},403);
+ const action=u.pathname.split('/').at(-1),method=request.method,store=env.GUIDE_STORE.get(env.GUIDE_STORE.idFromName(session.steamid+':gemini-v1')),internal='https://internal/gemini-credential';
+ const load=async()=>{const result=await store.fetch(internal,{method:'GET'});if(!result.ok)throw Error('Armazenamento indisponível.');return result.json()};
+ const put=async value=>{const result=await store.fetch(internal,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)});if(!result.ok)throw Error('Não foi possível salvar a configuração.')};
+ const safeConfig=value=>({configured:!!value?.cipher,models:Array.isArray(value?.models)?value.models:[]});
+ try{
+   if(action==='config'&&method==='GET')return json(safeConfig(await load()));
+   if(action==='config'&&method==='DELETE'){const result=await store.fetch(internal,{method:'DELETE'});if(!result.ok)throw Error('Não foi possível remover a chave.');return json({configured:false,models:[]})}
+   if(method!=='POST'||!['config','models','generate'].includes(action))return json({error:'Método inválido.'},405);
+   if(Number(request.headers.get('Content-Length')||0)>100000)return json({error:'Solicitação muito grande.'},413);
+   const raw=await request.text();if(raw.length>100000)return json({error:'Solicitação muito grande.'},413);
+   let body;try{body=JSON.parse(raw)}catch{return json({error:'Solicitação inválida.'},400)}
+   if(action==='config'){
+     const key=typeof body.key==='string'?body.key.trim():'';
+     if(!/^[A-Za-z0-9_-]{15,512}$/.test(key))return json({error:'Informe uma chave de API válida do Google AI Studio.'},400);
+     const models=await listGeminiModels(key);if(!models.length)return json({error:'Nenhum modelo Gemini de texto disponível para esta chave.'},422);
+     const value={...await sealGemini(env,session.steamid,key),models};await put(value);return json(safeConfig(value))
+   }
+   const record=await load();if(!record?.cipher)return json({error:'Cadastre a chave do Google Gemini nas configurações.'},409);
+   let key;try{key=await openGemini(env,session.steamid,record)}catch{return json({error:'A configuração de segurança mudou. Cadastre novamente a chave do Gemini.'},409)}
+   if(action==='models'){const models=await listGeminiModels(key);await put({...record,models});return json({configured:true,models})}
+   const model=typeof body.model==='string'?body.model:'',prompt=typeof body.prompt==='string'?body.prompt:'';
+   if(!record.models?.includes(model)||!/^gemini-[a-z0-9.-]+$/.test(model)||!prompt.trim()||prompt.length>65000)return json({error:'Modelo ou texto inválido. Atualize os modelos nas configurações.'},400);
+   const maxOutputTokens=Math.min(8192,Math.max(1024,Math.round(Number(body.maxTokens)||1024)*3));
+   const generationConfig={temperature:Math.max(0,Math.min(1,Number(body.temperature)||0)),maxOutputTokens,responseMimeType:'application/json'};
+   const data=await geminiRequest('models/'+model+':generateContent',key,{contents:[{role:'user',parts:[{text:prompt}]}],generationConfig});
+   return json(unpackGemini(data))
+ }catch(e){return json({error:e?.status?geminiFailure(e.status):e?.name==='TimeoutError'||e?.name==='AbortError'?'O Google Gemini demorou demais para responder.':'Não foi possível concluir a operação com o Gemini. Confira a chave e o modelo.'},e?.status||502)}
 }
 
 // Personal dashboard: only the authenticated Steam account is queried. A bounded, private-to-account cache prevents repeated Steam calls.
@@ -254,5 +308,5 @@ async function dashboardRoute(request,u,env,json){
  for(const a of unlocked)if(!a.title)a.title=a.id;
  return saveDashboard({games,achievements:unlocked,updatedAt:Date.now(),checkedGames,partial,message:partial?'Alguns jogos não disponibilizaram conquistas à Steam.':unlocked.length?'':'Nenhuma conquista com data de desbloqueio disponível nos jogos recentes.'});
 }
-export default {async fetch(request,env){let u=new URL(request.url),json=(d,status=200)=>Response.json(d,{status,headers:{'Cache-Control':'no-store'}});try{if(u.pathname==='/api/dashboard')return await dashboardRoute(request,u,env,json);if(u.pathname==='/api/guides')return await guideLibrary(request,u,env,json);if(u.pathname==='/api/session'||u.pathname.startsWith('/auth/steam/'))return await steamAuth(request,u,env,json);if(u.pathname==='/api/achievements'||u.pathname==='/api/achievement-progress')return await achievementRoute(u,env,json);if(u.pathname==='/health')return json({version:'3.4',database:!!env.DB,steamKeyConfigured:!!env.STEAM_API_KEY});if(u.pathname==='/games'){let q=(u.searchParams.get('q')||'').trim().slice(0,180);if(q.length<2)return json([]);let k=new Request(u.origin+'/__cache/hub-games?'+new URLSearchParams({q})),hit=await caches.default.match(k);if(hit)return json(await hit.json());let direct=q.match(/^\d{1,10}$/)?.[0]||q.match(/steampowered\.com\/app\/(\d{1,10})/i)?.[1],out;if(direct){let d=await req('https://store.steampowered.com/api/appdetails?'+new URLSearchParams({appids:direct,l:'brazilian'}));let g=d[direct]?.data;out=g?[{id:Number(direct),name:g.name}]:[]}else{let d=await req('https://store.steampowered.com/api/storesearch/?'+new URLSearchParams({term:q,l:'brazilian',cc:'BR'}));out=(d.items||[]).filter(x=>x.type==='app').map(x=>({id:x.id,name:x.name}))}try{await caches.default.put(k,Response.json(out,{headers:{'Cache-Control':'public, max-age=900'}}))}catch{}return json(out)}if(u.pathname==='/search'){let nick=(u.searchParams.get('nick')||'').trim(),appid=u.searchParams.get('appid')||'',mode=u.searchParams.get('mode');if(nick.length<2||nick.length>180||!/^\d{1,10}$/.test(appid))return json({error:'Informe nick e jogo válidos.'},400);if(!env.STEAM_API_KEY)return json({error:'Configure o segredo STEAM_API_KEY no Cloudflare.'},503);let cacheKey=new Request(u.origin+'/__cache/search?'+new URLSearchParams({nick,appid,mode:mode||'either'}));let cached=env.DB?null:await caches.default.match(cacheKey);if(cached)return json(await cached.json());let data=env.DB?await hybrid(env.DB,nick,appid,mode,env.STEAM_API_KEY):await search(nick,appid,mode,env.STEAM_API_KEY);if(!env.DB)data.warnings.push('Banco D1 ainda não conectado.');if(!env.DB&&!data.warnings.some(w=>w.includes('HTTP 429')||w.includes('pausa preventiva'))){await caches.default.put(cacheKey,Response.json(data,{headers:{'Cache-Control':'public, max-age=90'}}))}return json(data)}return env.ASSETS.fetch(request)}catch(e){if(e instanceof SearchBusy)return json({error:e.message,code:'SEARCH_BUSY'},409);if(e instanceof SteamRateLimit)return Response.json({error:e.message,retryAfter:e.seconds,source:e.source,code:e.cached?'LOCAL_COOLDOWN':'STEAM_HTTP_429'},{status:429,headers:{'Retry-After':String(e.seconds),'Cache-Control':'no-store'}});return json({error:e.message},502)}}};
+export default {async fetch(request,env){let u=new URL(request.url),json=(d,status=200)=>Response.json(d,{status,headers:{'Cache-Control':'no-store'}});try{if(u.pathname.startsWith('/api/ai/gemini/'))return await geminiRoute(request,u,env,json);if(u.pathname==='/api/dashboard')return await dashboardRoute(request,u,env,json);if(u.pathname==='/api/guides')return await guideLibrary(request,u,env,json);if(u.pathname==='/api/session'||u.pathname.startsWith('/auth/steam/'))return await steamAuth(request,u,env,json);if(u.pathname==='/api/achievements'||u.pathname==='/api/achievement-progress')return await achievementRoute(u,env,json);if(u.pathname==='/health')return json({version:'3.4',database:!!env.DB,steamKeyConfigured:!!env.STEAM_API_KEY});if(u.pathname==='/games'){let q=(u.searchParams.get('q')||'').trim().slice(0,180);if(q.length<2)return json([]);let k=new Request(u.origin+'/__cache/hub-games?'+new URLSearchParams({q})),hit=await caches.default.match(k);if(hit)return json(await hit.json());let direct=q.match(/^\d{1,10}$/)?.[0]||q.match(/steampowered\.com\/app\/(\d{1,10})/i)?.[1],out;if(direct){let d=await req('https://store.steampowered.com/api/appdetails?'+new URLSearchParams({appids:direct,l:'brazilian'}));let g=d[direct]?.data;out=g?[{id:Number(direct),name:g.name}]:[]}else{let d=await req('https://store.steampowered.com/api/storesearch/?'+new URLSearchParams({term:q,l:'brazilian',cc:'BR'}));out=(d.items||[]).filter(x=>x.type==='app').map(x=>({id:x.id,name:x.name}))}try{await caches.default.put(k,Response.json(out,{headers:{'Cache-Control':'public, max-age=900'}}))}catch{}return json(out)}if(u.pathname==='/search'){let nick=(u.searchParams.get('nick')||'').trim(),appid=u.searchParams.get('appid')||'',mode=u.searchParams.get('mode');if(nick.length<2||nick.length>180||!/^\d{1,10}$/.test(appid))return json({error:'Informe nick e jogo válidos.'},400);if(!env.STEAM_API_KEY)return json({error:'Configure o segredo STEAM_API_KEY no Cloudflare.'},503);let cacheKey=new Request(u.origin+'/__cache/search?'+new URLSearchParams({nick,appid,mode:mode||'either'}));let cached=env.DB?null:await caches.default.match(cacheKey);if(cached)return json(await cached.json());let data=env.DB?await hybrid(env.DB,nick,appid,mode,env.STEAM_API_KEY):await search(nick,appid,mode,env.STEAM_API_KEY);if(!env.DB)data.warnings.push('Banco D1 ainda não conectado.');if(!env.DB&&!data.warnings.some(w=>w.includes('HTTP 429')||w.includes('pausa preventiva'))){await caches.default.put(cacheKey,Response.json(data,{headers:{'Cache-Control':'public, max-age=90'}}))}return json(data)}return env.ASSETS.fetch(request)}catch(e){if(e instanceof SearchBusy)return json({error:e.message,code:'SEARCH_BUSY'},409);if(e instanceof SteamRateLimit)return Response.json({error:e.message,retryAfter:e.seconds,source:e.source,code:e.cached?'LOCAL_COOLDOWN':'STEAM_HTTP_429'},{status:429,headers:{'Retry-After':String(e.seconds),'Cache-Control':'no-store'}});return json({error:e.message},502)}}};
 
