@@ -8,8 +8,8 @@
   function user(profile){
     const wrap=document.createElement('div');wrap.className='hub-user';
     const button=document.createElement('button');button.className='hub-user-button';button.type='button';button.setAttribute('aria-expanded','false');button.setAttribute('aria-label','Conta Steam: '+profile.name);
-    if(/^https:\/\//.test(profile.avatar||'')){const img=document.createElement('img');img.src=profile.avatar;img.alt='';button.append(img)}else{const icon=document.createElement('span');icon.className='hub-avatar-placeholder';icon.textContent='●';button.append(icon)}
-    const name=document.createElement('span');name.className='hub-name';name.textContent=profile.name;button.append(name,document.createTextNode(' ▾'));
+    if(/^https:\/\//.test(profile.avatar||'')){const img=document.createElement('img');img.src=profile.avatar;img.alt='';button.append(img)}else{const icon=document.createElement('span');icon.className='hub-avatar-placeholder';icon.textContent=(profile.name||'S').slice(0,1).toUpperCase();button.append(icon)}
+    const name=document.createElement('span');name.className='hub-name';name.textContent=profile.name;button.append(name);
     const menu=document.createElement('div');menu.className='hub-user-menu';menu.hidden=true;
     const profileLink=link('Meu perfil Steam','https://steamcommunity.com/profiles/'+profile.steamid,'');profileLink.target='_blank';profileLink.rel='noopener noreferrer';
     const logout=document.createElement('button');logout.type='button';logout.textContent='Sair da conta';
