@@ -16,7 +16,7 @@
 <aside class="aside"><section class="panel"><div class="eyebrow">Ollama local</div><h3 style="margin-top:5px">Guia inteligente</h3><p id="aiInfo">Conecte seu Ollama em Configurações para gerar orientações em português.</p><button id="analyzeBtn" class="primary wide">✦ Analisar pendentes</button><button id="stopBtn" class="wide hidden">Parar após o lote atual</button><div class="progress"><div id="analysisProgress" style="width:0%"></div></div><p id="analysisText">Nenhuma análise iniciada.</p><p>Resultados são estimativas. Conquistas ocultas ou pouco explicadas podem exigir a consulta a um guia.</p></section>
 <section class="panel"><h3>Seu progresso</h3><p>Marque manualmente as conquistas ou sincronize com seu perfil público Steam.</p><button id="syncBtn" class="wide">Sincronizar com a Steam</button><button id="reloadBtn" class="wide">Atualizar conquistas</button><button id="exportBtn" class="wide">Exportar guia (.txt)</button></section></aside></div>
 </div></main>
-<div id="settings" class="settings hidden"><div class="modal" role="dialog" aria-modal="true" aria-label="Configurações"><div class="modal-top"><h2>Configurações</h2><button id="closeSettings" class="mini" aria-label="Fechar">✕</button></div><label for="model">Modelo de IA local</label><select id="model"><option value="">Detectando modelos…</option></select><button id="refreshModels" class="wide">Detectar modelos instalados</button><p class="sub" id="modelHelp">Ollama precisa estar aberto no seu PC. Nenhuma chave de IA é necessária.</p><section style="margin-top:16px;padding:12px;background:#0c1722;border-radius:9px"><strong>Permitir conexão local com o Ollama</strong><p class="sub">No Windows, abra “Editar variáveis de ambiente da sua conta”. Crie ou edite a variável de usuário <code>OLLAMA_ORIGINS</code>, adicionando o endereço exato abaixo (se houver valores existentes, separe por vírgula). Feche o Ollama pela bandeja e abra novamente. Depois clique em Detectar modelos e permita acesso à rede local se o navegador perguntar.</p><input id="allowedOrigin" readonly aria-label="Origem do site"><button id="copyOrigin" class="wide">Copiar endereço</button><p class="sub">Não use asterisco (*), nem abra a porta 11434 na internet. A IA permanece no computador.</p></section><label for="steamid">SteamID64 (opcional)</label><input id="steamid" placeholder="7656119..." inputmode="numeric" maxlength="17"><p class="sub">Encontre seu ID numérico de 17 dígitos. Para sincronizar, os detalhes de jogos devem estar públicos.</p><button id="saveSettings" class="primary wide">Salvar configurações</button></div></div>
+<div id="settings" class="settings hidden"><div class="modal" role="dialog" aria-modal="true" aria-label="Configurações"><div class="modal-top"><h2>Configurações</h2><button id="closeSettings" class="mini" aria-label="Fechar">✕</button></div><label for="model">Modelo de IA local</label><select id="model"><option value="">Conectando ao Ollama…</option></select><button id="refreshModels" class="wide">Detectar modelos instalados</button><p class="sub" id="modelHelp">Ollama precisa estar aberto no seu PC. Nenhuma chave de IA é necessária.</p><section style="margin-top:16px;padding:12px;background:#0c1722;border-radius:9px"><strong>Permitir conexão local com o Ollama</strong><p class="sub">No Windows, abra “Editar variáveis de ambiente da sua conta”. Crie ou edite a variável de usuário <code>OLLAMA_ORIGINS</code>, adicionando o endereço exato abaixo (se houver valores existentes, separe por vírgula). Feche o Ollama pela bandeja e abra novamente. Depois clique em Detectar modelos e permita acesso à rede local se o navegador perguntar.</p><input id="allowedOrigin" readonly aria-label="Origem do site"><button id="copyOrigin" class="wide">Copiar endereço</button><p class="sub">Não use asterisco (*), nem abra a porta 11434 na internet. A IA permanece no computador.</p></section><label for="steamid">SteamID64 (opcional)</label><input id="steamid" placeholder="7656119..." inputmode="numeric" maxlength="17"><p class="sub">Encontre seu ID numérico de 17 dígitos. Para sincronizar, os detalhes de jogos devem estar públicos.</p><button id="saveSettings" class="primary wide">Salvar configurações</button></div></div>
 <script>
 const OLLAMA="http://127.0.0.1:11434";
 const $=id=>document.getElementById(id), txt=(id,v)=>{$(id).textContent=v};
@@ -38,10 +38,34 @@ function img(src,cls,alt=''){const e=elem('img',cls);e.alt=alt;e.loading='lazy';
 function settings(open){$('settings').classList.toggle('hidden',!open);if(open){$('steamid').value=state.accountId||state.steamid;$('steamid').readOnly=!!state.accountId}}
 $('settingsBtn').onclick=()=>settings(true);$('closeSettings').onclick=()=>settings(false);
 $('settings').onclick=e=>{if(e.target===$('settings'))settings(false)};
-$('saveSettings').onclick=()=>{if(!state.accountId)state.steamid=$('steamid').value.trim();state.model=$('model').value;localStorage.setItem('sc-model',state.model);localStorage.setItem('sc-steamid',state.steamid);settings(false);updateModelStatus();notice('Configurações salvas.',true)};
-function updateModelStatus(){const ok=state.models.includes(state.model);$('statusDot').className='dot '+(ok?'online':'offline');txt('modelStatus',ok?state.model:'Ollama não conectado');$('analyzeBtn').disabled=!ok||state.busy||state.loading;if(state.game)render()}
-async function models(){try{state.models=await api('models');const chosen=state.models.includes(state.model)?state.model:state.models.find(x=>x==='qwen2.5:3b')||state.models[0]||'';state.model=chosen;const select=$('model');select.replaceChildren();if(!state.models.length)select.append(new Option('Nenhum modelo local instalado',''));for(const m of state.models)select.append(new Option(m,m));select.value=chosen;txt('modelHelp',state.models.length?'Modelos detectados no seu Ollama.':'Ollama conectado, mas sem modelos locais instalados.');}catch(e){state.models=[];$('model').replaceChildren(new Option('Ollama não conectado',''));txt('modelHelp',e.message)}updateModelStatus()}
-$('allowedOrigin').value=location.origin;$('copyOrigin').onclick=async()=>{try{await navigator.clipboard.writeText(location.origin);txt('copyOrigin','Copiado!')}catch{$('allowedOrigin').select()}};$('refreshModels').onclick=models;updateModelStatus();
+$('saveSettings').onclick=()=>{if(!state.accountId)state.steamid=$('steamid').value.trim();const selection=$('model').value;if(state.models.includes(selection)){state.model=selection;localStorage.setItem('sc-model',selection)}localStorage.setItem('sc-steamid',state.steamid);settings(false);updateModelStatus();notice('Configurações salvas.',true)};
+let modelProbe=null,lastModelProbe=0;
+function updateModelStatus(){const ok=state.models.includes(state.model);$('statusDot').className='dot '+(ok?'online':modelProbe?'':'offline');txt('modelStatus',ok?state.model:modelProbe?'Conectando ao Ollama…':'Ollama não conectado');$('analyzeBtn').disabled=!ok||state.busy||state.loading;if(state.game)render()}
+function models(){
+ if(modelProbe)return modelProbe;
+ if(state.busy)return Promise.resolve();
+ lastModelProbe=Date.now();
+ modelProbe=(async()=>{
+   $('refreshModels').disabled=true;txt('refreshModels','Conectando…');
+   try{
+     state.models=await api('models');
+     const remembered=localStorage.getItem('sc-model')||state.model;
+     const chosen=state.models.includes(remembered)?remembered:state.models.find(x=>x==='qwen2.5:3b')||state.models[0]||'';
+     if(chosen){state.model=chosen;localStorage.setItem('sc-model',chosen);localStorage.setItem('sc-ollama-connected','1')}
+     const select=$('model');select.replaceChildren();
+     if(!state.models.length)select.append(new Option('Nenhum modelo local instalado',''));
+     for(const m of state.models)select.append(new Option(m,m));
+     select.value=chosen;
+     txt('modelHelp',state.models.length?'Ollama conectado. Reconexão automática ativada.':'Ollama conectado, mas sem modelos locais instalados.');
+   }catch(e){
+     state.models=[];$('model').replaceChildren(new Option('Ollama não conectado',''));txt('modelHelp',e.message);
+   }
+ })().finally(()=>{modelProbe=null;$('refreshModels').disabled=false;txt('refreshModels','Detectar modelos instalados');updateModelStatus()});
+ updateModelStatus();return modelProbe;
+}
+function reconnectOllama(){if(document.visibilityState==='visible'&&!state.busy&&!state.models.includes(state.model)&&!modelProbe&&localStorage.getItem('sc-ollama-connected')==='1'&&Date.now()-lastModelProbe>=30000)void models()}
+$('allowedOrigin').value=location.origin;$('copyOrigin').onclick=async()=>{try{await navigator.clipboard.writeText(location.origin);txt('copyOrigin','Copiado!')}catch{$('allowedOrigin').select()}};$('refreshModels').onclick=models;
+document.addEventListener('visibilitychange',reconnectOllama);window.addEventListener('focus',reconnectOllama);setInterval(reconnectOllama,30000);
 $('searchForm').onsubmit=async e=>{e.preventDefault();if(state.busy||state.loading)return;notice('');$('searchBtn').disabled=true;txt('searchBtn','Buscando…');try{const games=await api('search',{q:$('query').value});const r=$('results');r.replaceChildren();r.classList.remove('hidden');if(!games.length)r.append(elem('div','empty','Nenhum jogo encontrado.'));for(const g of games){const card=elem('button','gamecard');card.type='button';card.append(img(g.image,''),elem('span','',g.name));card.onclick=()=>loadGame(g);r.append(card)}}catch(e){notice(e.message)}finally{$('searchBtn').disabled=false;txt('searchBtn','Pesquisar')}};
 function gameKey(){return state.game.id}
 function progressKey(){return state.accountId?state.accountId+':'+gameKey():gameKey()}
@@ -75,5 +99,6 @@ for(const id of ['filter','sort','show'])$(id).addEventListener(id==='filter'?'i
 function syncAccount(profile){state.accountId=profile?.authenticated?profile.steamid:'';if(state.accountId){txt('syncBtn','Sincronizar minhas conquistas');$('steamid').value=state.accountId;$('steamid').readOnly=true}if(state.game&&!state.loading)render()}
 window.addEventListener('steamhub:session',e=>syncAccount(e.detail));if(window.steamHubSession)syncAccount(window.steamHubSession);
 const last=read('sc-last',null);if(last){$('query').value=last.name;loadGame(last)}
+void models();
 </script></body></html>
 
