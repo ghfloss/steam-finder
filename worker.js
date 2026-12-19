@@ -30,7 +30,7 @@ async function achievementRoute(u,env,json){
   if(!/^\d{1,10}$/.test(appid)||progress&&!/^\d{17}$/.test(steamid))return json({error:'Informe um jogo e, para sincronizar, um SteamID64 válido.'},400);
   if(!env.STEAM_API_KEY)return json({error:'Configure o segredo STEAM_API_KEY no Cloudflare.'},503);
   const params=new URLSearchParams({appid});if(progress)params.set('steamid',steamid);
-  const cacheKey=new Request(u.origin+'/__cache/hub-v1'+u.pathname+'?'+params);
+  const cacheKey=new Request(u.origin+'/__cache/hub-v2'+u.pathname+'?'+params);
   const hit=await caches.default.match(cacheKey);if(hit)return json(await hit.json());
   if(env.DB){try{const rows=(await env.DB.prepare("SELECT id,until FROM finder_control WHERE id='cooldown:api.steampowered.com' AND until>?").bind(Date.now()).all()).results;for(const row of rows)cooldowns.set('api.steampowered.com',Math.max(cooldowns.get('api.steampowered.com')||0,row.until))}catch{}}
   const root='https://api.steampowered.com/ISteamUserStats/';
@@ -45,13 +45,38 @@ async function achievementRoute(u,env,json){
       const schema=result.game?.availableGameStats?.achievements||[];
       const rates=new Map();
       if(schema.length){try{const global=await req(root+'GetGlobalAchievementPercentagesForApp/v2/?'+new URLSearchParams({gameid:appid}));for(const a of global.achievementpercentages?.achievements||[])rates.set(a.name,a.percent)}catch(e){if(e instanceof SteamRateLimit)throw e;}}
-      data={source:'Steam Web API',rows:schema.map(a=>({id:a.name,title:a.displayName||a.name,description:a.description||'',percent:rates.get(a.name)??null,icon:a.icon||'',hidden:!!a.hidden}))};
+      const rows=schema.map(a=>({id:a.name,title:a.displayName||a.name,description:typeof a.description==='string'?a.description.trim():'',percent:rates.get(a.name)??null,icon:a.icon||'',hidden:!!a.hidden}));
+      // The display-oriented Steam endpoint often supplies hidden achievement descriptions omitted by GetSchemaForGame.
+      let supplementalAvailable=true;
+      for(const language of ['brazilian','english']){
+        if(!rows.some(a=>!a.description))break;
+        if(!supplementalAvailable)break;
+        try{
+          const extra=await req('https://api.steampowered.com/IPlayerService/GetGameAchievements/v1/?'+new URLSearchParams({key:env.STEAM_API_KEY,appid,language}));
+          const list=extra.response?.achievements||extra.achievements||[];
+          const descriptions=new Map(list.filter(a=>typeof a.internal_name==='string'&&typeof a.localized_desc==='string'&&a.localized_desc.trim()).map(a=>[a.internal_name.toUpperCase(),a.localized_desc.trim()]));
+          for(const row of rows){if(!row.description&&descriptions.has(String(row.id).toUpperCase())){row.description=descriptions.get(String(row.id).toUpperCase());row.descriptionLanguage=language}}
+        }catch(e){
+          supplementalAvailable=false;
+          if(env.DB&&e instanceof SteamRateLimit&&!e.cached){try{await env.DB.prepare("INSERT INTO finder_control(id,until,token) VALUES(?,?,'') ON CONFLICT(id) DO UPDATE SET until=max( COALESCE(finder_control.until,0),excluded.until)").bind('cooldown:'+e.source,e.until).run()}catch{}}
+          console.warn('Steam achievement supplementary descriptions unavailable');
+        }
+      }
+      // If the additional endpoint is unavailable or a localization is missing, try the official English schema unless rate-limited.
+      if(rows.some(a=>!a.description)&&!(cooldowns.get('api.steampowered.com')>Date.now())){
+        try{
+          const en=await req(root+'GetSchemaForGame/v2/?'+new URLSearchParams({key:env.STEAM_API_KEY,appid,l:'english'}));
+          const byId=new Map((en.game?.availableGameStats?.achievements||[]).filter(a=>typeof a.description==='string'&&a.description.trim()).map(a=>[String(a.name).toUpperCase(),a.description.trim()]));
+          for(const row of rows){if(!row.description&&byId.has(String(row.id).toUpperCase())){row.description=byId.get(String(row.id).toUpperCase());row.descriptionLanguage='english'}}
+        }catch(e){console.warn('Steam English achievement descriptions unavailable')}
+      }
+      data={source:'Steam Web API',descriptionVersion:2,rows};
     }
   }catch(e){
     if(env.DB&&e instanceof SteamRateLimit&&!e.cached){try{await env.DB.prepare("INSERT INTO finder_control(id,until,token) VALUES(?,?,'') ON CONFLICT(id) DO UPDATE SET until=max(until,excluded.until)").bind('cooldown:'+e.source,e.until).run()}catch{}}
     throw e;
   }
-  try{await caches.default.put(cacheKey,Response.json(data,{headers:{'Cache-Control':'public, max-age='+(progress?60:1800)}}))}catch{}
+  try{await caches.default.put(cacheKey,Response.json(data,{headers:{'Cache-Control':'public, max-age='+(progress?60:data.rows.some(a=>!a.description)?300:1800)}}))}catch{}
   return json(data);
 }
 
