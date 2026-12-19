@@ -251,8 +251,12 @@ async function geminiRoute(request,u,env,json){
    const raw=await request.text();if(raw.length>100000)return json({error:'Solicitação muito grande.'},413);
    let body;try{body=JSON.parse(raw)}catch{return json({error:'Solicitação inválida.'},400)}
    if(action==='config'){
-     const key=typeof body.key==='string'?body.key.trim():'';
-     if(!/^[A-Za-z0-9_-]{15,512}$/.test(key))return json({error:'Informe uma chave de API válida do Google AI Studio.'},400);
+     // Google now issues authorization keys (e.g. AQ.…) as well as legacy standard keys.
+     // Only validate safe header syntax here; Google is the authority on credential validity.
+     let key=typeof body.key==='string'?body.key.trim().replace(/^\uFEFF/,''):'';
+     key=key.replace(/^(?:GEMINI_API_KEY|GOOGLE_API_KEY)\s*=\s*/i,'').trim();
+     if((key.startsWith('"')&&key.endsWith('"'))||(key.startsWith("'")&&key.endsWith("'")))key=key.slice(1,-1).trim();
+     if(!/^[\x21-\x7e]{15,4096}$/.test(key))return json({error:'Cole a chave completa do Google AI Studio, sem espaços ou quebras de linha.'},400);
      const models=await listGeminiModels(key);if(!models.length)return json({error:'Nenhum modelo Gemini de texto disponível para esta chave.'},422);
      const value={...await sealGemini(env,session.steamid,key),models};await put(value);return json(safeConfig(value))
    }
