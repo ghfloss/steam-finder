@@ -17,3 +17,14 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 @media(max-width:700px){.hub-name{display:none}.hubnav{padding:0 14px}.hubnav .steam-login{font-size:11px;padding:8px}.hubnav nav a{padding:8px 10px;font-size:12px}}
 @media(max-width:520px){.hubnav{height:auto;min-height:64px;flex-wrap:wrap;padding:10px 13px;row-gap:8px}.hubnav nav{order:3;width:100%;justify-content:center;margin:0}.hubnav nav a{flex:1;text-align:center}.hub-account{margin-left:auto}.hubnav .hubbrand{font-size:18px}.hubbrand i{width:32px;height:32px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
+/* Steam-inspired, flat visual language with Steam Hub identity */
+:root{--hub-bg:#202e3c;--hub-surface:#17222d;--hub-surface-2:#263746;--hub-line:#344553;--hub-blue:#78c5eb;--hub-muted:#adbdc9;--hub-text:#e2eaf0;--hub-success:#85cba6}
+body{background:var(--hub-bg);color:var(--hub-text);font:14px/1.55 "Segoe UI",Arial,sans-serif}
+.hubnav{background:#151e28;border-bottom:1px solid #31404e;backdrop-filter:none;box-shadow:none;height:62px}
+.hubnav .hubbrand{font-size:21px;font-weight:700;letter-spacing:-.5px}.hubbrand i{width:30px;height:30px;border-radius:4px;background:#4d9dc4;box-shadow:none;color:#142333;font-size:18px}.hubbrand b{color:#a3ceea}
+.hubnav nav{padding:0;border:0;background:none;gap:18px;border-radius:0}.hubnav nav a{padding:17px 2px 15px;border-radius:0;border-bottom:2px solid transparent;font-size:14px;color:#aebdca}
+.hubnav nav a:hover{color:#eaf4fc;background:none}.hubnav nav a.active{color:#93d0f0;background:none;box-shadow:none;border-bottom-color:#79bae1}
+.hubnav .steam-login{border:0;border-radius:3px;background:#41677f;color:#eaf4fc!important;font-weight:600;padding:8px 13px}.hubnav .steam-login:hover{background:#557d96}
+.hub-user-button{background:#233340;border:0;border-radius:3px;padding:5px 8px}.hub-user-button img,.hub-avatar-placeholder{border-radius:2px}.hub-user-menu{border:1px solid #465969;background:#1c2a36;border-radius:3px;box-shadow:0 6px 18px #1118}
+@media(max-width:520px){.hubnav{height:auto;padding:9px 12px}.hubnav nav{gap:4px}.hubnav nav a{font-size:12px;padding:4px 1px 6px}.hubnav .hubbrand{font-size:18px}}
