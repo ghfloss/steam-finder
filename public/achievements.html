@@ -67,7 +67,7 @@ async function generateLocal(body,signal,onChunk){
  }finally{clearTimeout(timeout);clearTimeout(hardTimeout);signal?.removeEventListener('abort',cancel);if(reader){try{await reader.cancel()}catch{}reader.releaseLock()}}
 }
 
-const STORY_VERSION=8;
+const STORY_VERSION=9;
 const WITCHER_ROSE_GUIDE='https://steamcommunity.com/sharedfiles/filedetails/?id=3540374782';
 const WITCHER_FINAL_GUIDE='https://www.neoseeker.com/the-witcher-3-hearts-of-stone/Whatsoever_a_Man_Soweth';
 const WITCHER_GUIDE='https://steamcommunity.com/sharedfiles/filedetails/?id=2213764030';
@@ -203,7 +203,7 @@ function witcherNearby(rule,stage){
 function storyPriority(result){
  if(!result)return 7;
  if(result.status==='blocked')return 9;
- if(result.near==='now')return result.status==='risk'?(result.source?0:1):result.status==='available'?2:3;
+ if(result.near==='now')return result.status==='risk'?(result.source?0:1):result.source?1.5:result.link==='direct'?2:result.link==='progress'?2.2:result.link==='opportunity'?2.5:3;
  if(result.near==='next')return result.status==='risk'?4:5;
  if(result.status==='available')return 6;
  return 7;
@@ -254,38 +254,74 @@ function campaignScopedStory(a,scope){
 
 function eventScopedStory(game,a,stage){
  if(!isWitcher(game)||!witcherLocalStage(stage))return null;
- return verifiedStory(game,a,stage)||{status:'unknown',near:'other',reason:'O evento informado não estabelece um prazo ou condição perdida para esta conquista. Avalie novamente ao avançar para a missão relacionada.',deadline:'',confidence:'baixa'};
+ return verifiedStory(game,a,stage); // Unknown relationships must still reach the general mission evaluator.
 }
-function storyEvidence(a,stage,deadline,reason){
- const generic=new Set(['jogo','missao','missoes','historia','evento','eventos','capitulo','capitulos','atual','etapa','conquista','conquistas','faca','fazer','termine','terminar','complete','completar','conclua','concluir','participe','atividades','todas','todos','antes','depois','prazo','durante','ainda','possivel','perdida','risco','agora','estou','esta','fim','final','progresso','condicao','objetivo','requisito','derrote','mate','collect','achieve','quest','mission','finish','during','before','after','game','event','current','chapter']);
- const words=t=>new Set(normStory(t).split(' ').filter(w=>w.length>=4&&!generic.has(w)));
- const goal=words((a?.title||'')+' '+(a?.description||'')),context=words(stage),proof=words(deadline+' '+reason),dlcWords=words(a?.dlc?.name||'');for(const w of dlcWords)goal.delete(w);
- return [...goal].some(w=>context.has(w)&&proof.has(w));
+// Generic mission analysis. The model's inferred profile is not a verified online guide.
+const storyGenericWords=new Set('jogo missao missoes historia evento eventos capitulo capitulos atual etapa conquista conquistas faca fazer termine terminar complete completar conclua concluir participe atividades todas todos antes depois prazo durante ainda possivel perdida risco agora estou esta fim final progresso condicao objetivo requisito derrote mate collect achieve quest mission finish during before after game event current chapter expansion expansao campanha campaign dlc informada informado completar obtenha unlock complete completes alcance achieve derrotar parte fase parte local jogar playing story modo normal'.split(' '));
+const storyClip=(v,n)=>typeof v==='string'?v.trim().slice(0,n):'';
+function cleanMissionProfile(raw,stage){
+ const list=v=>Array.isArray(v)?v.filter(x=>typeof x==='string'&&x.trim()).slice(0,6).map(x=>storyClip(x,150)):[];
+ return {name:storyClip(raw?.name,150),current:list(raw?.current),next:list(raw?.next),past:list(raw?.past),final:raw?.final===true&&raw?.confidence==='alta',confidence:['alta','media'].includes(raw?.confidence)?raw.confidence:'baixa',stage:storyClip(stage,1000)}
 }
-function cleanStoryAnswer(x,known,a,stage){
- const clip=(v,n)=>typeof v==='string'?v.trim().slice(0,n):'';
- const reason=clip(x.reason,450),deadline=clip(x.deadline,180),relation=x.relation,confidence=['alta','media','baixa'].includes(x.confidence)?x.confidence:'baixa';
- // A missed deadline and an actual comparison are required; vague confidence is not evidence.
- let status='unknown';
- if(x.status==='blocked'&&deadline&&reason&&relation==='past'&&confidence==='alta')status='blocked';
- else if(x.status==='risk'&&deadline&&reason&&confidence==='alta'&&relation==='before'&&x.near==='now'&&storyEvidence(a,stage,deadline,reason))status='risk';
- else if(x.status==='available'&&relation==='before'&&deadline&&reason&&confidence==='alta')status='available';
- else if(!known&&x.status==='available'&&relation==='replayable'&&reason&&confidence==='alta')status='available';
- if(known&&status==='available'&&relation==='replayable')status='unknown';
- const rejectedRisk=x.status==='risk'&&status!=='risk';let near=status==='blocked'?'other':rejectedRisk?'unknown':reason&&confidence!=='baixa'&&['now','next','other'].includes(x.near)?x.near:'unknown';const rejectedNear=near==='now'&&!storyEvidence(a,stage,deadline,reason)||near==='next'&&(confidence!=='alta'||!deadline);if(rejectedNear){near='unknown';status='unknown'}return {status,near,reason:rejectedRisk?'Não há evidência suficiente de que a missão informada coloque esta conquista em risco.':rejectedNear?'Não foi confirmada uma relação entre esta conquista e a missão informada.':reason||'Não foi possível confirmar a relação entre a missão atual e o requisito.',deadline:rejectedRisk||rejectedNear?'':deadline||known?.deadline||'',confidence:rejectedRisk||rejectedNear?'baixa':confidence}
+function missionTerms(a,gameName=''){
+ const omit=new Set((normStory(a?.dlc?.name)+' '+normStory(gameName)).split(' '));
+ return v=>normStory(v).split(' ').filter(w=>w.length>=3&&!storyGenericWords.has(w)&&!omit.has(w)&&!/^\d+$/.test(w));
+}
+function missionAnchor(quote,source,words){
+ const q=normStory(quote),src=' '+normStory(source)+' ';
+ return !!q&&words(q).length>0&&src.includes(' '+q+' ');
+}
+function storyGuideText(a){return [a.guide?.summary,a.guide?.warning,...(a.guide?.tutorial||[])].filter(Boolean).join(' ').slice(0,600)}
+function storyRequirementText(a){return [a.title,a.description,storyGuideText(a)].filter(Boolean).join(' ')}
+function completionGoal(a){return /\b(?:termine|terminar|complete|finish|conclua|concluir|concluido|completed|completar|beat|zere|zerei)\b.{0,35}\b(?:expansao|dlc|campanha|campaign|expansion|jogo|game|historia|story)\b/.test(normStory(a.description))&&!/\b(?:missao|quest|capitulo|chapter|nivel|level)\b/.test(normStory(a.description))}
+function missionEvidence(a,stage,profile,x,gameName){
+ const words=missionTerms(a,gameName),p=profile||{},present=[stage,p.name,...(p.current||[])].filter(Boolean).join(' '),next=(p.next||[]).join(' '),past=(p.past||[]).join(' ');
+ const requirement=storyRequirementText(a);
+ const requireAnchor=missionAnchor(x.requirement,requirement,words);
+ const direct=missionAnchor(x.mission,present,words),upcoming=missionAnchor(x.mission,next,words),passed=missionAnchor(x.mission,past,words);
+ const knownProfile=p.confidence==='alta'||p.confidence==='media';
+ // Exact title/goal words are not required to overlap the mission: the model must connect two independent textual anchors.
+ return {now:requireAnchor&&direct,next:requireAnchor&&upcoming&&knownProfile,past:requireAnchor&&passed&&p.confidence==='alta',user:missionAnchor(x.mission,stage,words),requireAnchor}
+}
+function cleanStoryAnswer(x,known,a,stage,profile,gameName){
+ const reason=storyClip(x.reason,450),deadline=storyClip(x.deadline,180),relation=x.relation,conf=['alta','media','baixa'].includes(x.confidence)?x.confidence:'baixa',e=missionEvidence(a,stage,profile,x,gameName);
+ const link=['direct','progress','opportunity'].includes(x.link)?x.link:'unknown';
+ const finish=completionGoal(a),specific=link!=='unknown'&&reason&&conf!=='baixa';
+ const goalAllowed=!finish||(profile?.final===true&&link==='direct');
+ const now=specific&&goalAllowed&&e.now&&x.near==='now',next=specific&&goalAllowed&&e.next&&x.near==='next';
+ let status='unknown',near=now?'now':next?'next':x.near==='other'?'other':'unknown';
+ // Never infer a missed deadline just from being in a different mission. Require a concrete, named point already passed.
+ if(!finish&&x.status==='blocked'&&conf==='alta'&&relation==='past'&&deadline&&reason&&e.past)status='blocked';
+ else if(!finish&&x.status==='risk'&&conf==='alta'&&relation==='before'&&deadline&&now&&profile?.confidence==='alta')status='risk';
+ else if(now&&(x.status==='available'||x.status==='risk'||link==='progress'||link==='opportunity'))status='available';
+ else if(next&&x.status==='available')status='available';
+ if(status==='blocked')near='other';else if(x.status==='blocked')near='unknown';
+ const related=near==='now'||near==='next';
+ const explanation=related||status==='blocked'?reason:finish&&!goalAllowed?'O objetivo exige terminar a campanha ou expansão, não apenas avançar em uma missão.':'Não foi confirmada uma relação específica entre o requisito e o ponto informado.';
+ return {status,near,link:related?link:'unknown',reason:explanation,deadline:status==='risk'||status==='blocked'?deadline:'',confidence:related||status==='blocked'?(conf==='alta'?'media':conf):'baixa',estimated:true};
+}
+function missionCandidateScore(a,stage,profile,gameName){
+ const terms=missionTerms(a,gameName),src=new Set(terms([stage,profile?.name,...(profile?.current||[]),...(profile?.next||[])].filter(Boolean).join(' '))),official=new Set(terms(a.title+' '+a.description)),guide=new Set(terms(storyGuideText(a)));
+ let score=0;for(const t of src){if(official.has(t))score+=3;if(guide.has(t))score+=2}return completionGoal(a)&&!profile?.final?-10:score;
 }
 
 async function api(path,data={}) {
  if(path==='models'){const d=await local('/api/tags');return (d.models||[]).map(m=>m.name).filter(n=>typeof n==='string'&&!n.toLowerCase().includes('cloud'))}
+ if(path==='mission-profile'){
+   const prompt='Identifique a missão ou capítulo atual do jogo a partir do texto, incluindo possíveis erros OCR. Não invente detalhes. Se não reconhecer, preserve o texto e use confiança baixa. Separe objetivos, inimigos, NPCs, locais e ações opcionais realmente ligados à missão atual de etapas seguintes e pontos irreversíveis que o texto permite afirmar já passaram. Não trate a conclusão de uma missão secundária como conclusão da expansão. "final" é true APENAS se reconhecer claramente a missão final da campanha/expansão. Não inclua conquistas nem guias. Responda em português JSON: {"name":"nome da missão","current":["ação concreta, local ou inimigo desta missão"],"next":["próxima etapa imediata conhecida"],"past":["marco irreversível comprovadamente anterior"],"final":false,"confidence":"alta|media|baixa"}. Jogo: '+JSON.stringify(data.game)+'; texto do jogador: '+JSON.stringify(data.story);
+   const r=await generateLocal({model:data.model,prompt,format:'json',keep_alive:'5m',options:{temperature:0,num_ctx:4096,num_predict:450}},data.signal,data.onChunk);
+   try{return cleanMissionProfile(JSON.parse(r.response),data.story)}catch{return cleanMissionProfile({},data.story)}
+ }
  if(path==='story'){
-   const game={id:data.appid,name:data.game},scope=storyCampaign(game,data.story,data.rows);
-   const input=data.rows.map((a,i)=>[i,String(a.title||'').slice(0,120),String(a.description||'').slice(0,240),a.dlc?.name||'',witcherRule(game,a)?.deadline||'']);
-   const prompt='Classifique conquistas PENDENTES no save atual, sem escrever guias. Compare missão atual com prazos irreversíveis; não assuma novo jogo, reload ou replay inexistente. DLC tem cronologia própria. Nunca associe uma conquista de outra expansão à missão atual. Use P=perdida apenas se souber que o único evento/prazo já passou; R=risco APENAS quando um requisito específico da conquista tem prazo irreversível comprovadamente ligado à missão atual; caso contrário U; A=disponível somente com evidência; U=desconhecida. Relação: X=prazo passado, B=antes do prazo, V=repetível neste save, ?=incerta. Confiança: H=alta,M=média,L=baixa. Proximidade independente: N=objetivo diretamente executável nesta missão/local/evento; S=objetivo ligado a uma etapa imediatamente posterior; O=outras atividades; ?=não sabe. NÃO marque N apenas por ser fácil, ter mesma DLC ou estar disponível em geral. Conquistas por terminar uma expansão ou campanha não são próximas só porque a missão pertence à expansão, somente se estiver na etapa final comprovada. R exige ligação direta entre o objetivo desta conquista e o prazo desta missão, NÃO apenas que esteja pendente. Se não conhece essa ligação, use U e ?. Um único evento não coloca outras conquistas em risco. Se for perdível na etapa atual, R e N; diga qual condição precisa ser feita agora. Não invente. Responda JSON compacto, um array por índice: {"items":[[0,"R","B","H","fim do evento","complete a atividade durante a missão","N"],[1,"U","?","L","","","?"]]}. Motivo em português, até 12 palavras; U pode ter motivo vazio. Dados por linha: índice,título,objetivo,DLC,marco documentado. Jogo:'+JSON.stringify(data.game)+ '; Atual:'+JSON.stringify(data.story)+'; Expansão atual:'+JSON.stringify(scope?.name||'não identificada')+'; Dados:'+JSON.stringify(input);
-   const r=await generateLocal({model:data.model,prompt,format:'json',keep_alive:'5m',options:{temperature:0,num_ctx:4096,num_predict:Math.min(1000,120+input.length*100)}},data.signal,data.onChunk);
+   const game={id:data.appid,name:data.game},scope=storyCampaign(game,data.story,data.rows),profile=data.profile||cleanMissionProfile({},data.story);
+   const input=data.rows.map((a,i)=>[i,String(a.title||'').slice(0,120),String(a.description||'').slice(0,240),a.dlc?.name||'',storyGuideText(a)]);
+   const prompt='Cruze as ações e etapas da missão com cada conquista pendente do jogo. Avalie a ligação sem exigir que título da missão e conquista usem as mesmas palavras. Use o guia salvo apenas como hipótese adicional; não invente. Distingua D=desbloqueia diretamente nesta etapa, P=avança parte do requisito, C=oportunidade concreta de executar aqui, ?=sem ligação. N=agora, S=próxima etapa imediata, O=outra etapa, ?=incerto. Para N ou S cite dois trechos literais curtos: um da missão/contexto (mission), outro do requisito/guia (requirement), e explique o vínculo concreto (reason). Não basta a mesma DLC, jogo, facilidade ou estar disponível em geral. Concluir campanha/expansão só é N quando a missão final foi reconhecida. A=disponível, R=em risco só se prazo específico irreversível nesta etapa, P=perdida só com ponto irreversível já passado explicitamente sustentado pelo contexto, U=incerta. Relação X=passado, B=antes, V=repetível, ?=incerta; H/M/L=confiança alta/média/baixa. Se não souber, U e ?. Use um array por índice: {"items":[[0,"A","V","H","","ação concreta","N","P","trecho da missão","trecho do requisito"],[1,"U","?","L","","","?","?","",""]]}. Dados: índice,título,descrição,DLC,guia salvo. Texto do jogador:'+JSON.stringify(data.story)+'; missão interpretada (estimativa):'+JSON.stringify({name:profile.name,current:profile.current,next:profile.next,past:profile.past,final:profile.final,confidence:profile.confidence})+'; Jogo:'+JSON.stringify(data.game)+'; DLC:'+JSON.stringify(scope?.name||'não identificada')+'; conquistas:'+JSON.stringify(input);
+   const r=await generateLocal({model:data.model,prompt,format:'json',keep_alive:'5m',options:{temperature:0,num_ctx:4096,num_predict:Math.min(1200,160+input.length*155)}},data.signal,data.onChunk);
    let items;try{items=JSON.parse(r.response).items;if(!Array.isArray(items))throw Error()}catch{const e=Error('Resposta incompleta da IA para este lote.');e.storyFormat=true;throw e}
    const results=new Map();for(const item of items){
-     const x=Array.isArray(item)?{i:item[0],status:({P:'blocked',R:'risk',A:'available',U:'unknown'})[item[1]],relation:({X:'past',B:'before',V:'replayable','?':'uncertain'})[item[2]],confidence:({H:'alta',M:'media',L:'baixa'})[item[3]],deadline:item[4],reason:item[5],near:({N:'now',S:'next',O:'other','?':'unknown'})[item[6]]}:item;
-     if(!x||!Number.isInteger(x.i)||!input[x.i]||!['blocked','risk','available','unknown'].includes(x.status))continue;results.set(x.i,{i:x.i,...(campaignScopedStory(data.rows[x.i],scope)||cleanStoryAnswer(x,witcherRule(game,data.rows[x.i]),data.rows[x.i],data.story))})
+     const x=Array.isArray(item)?{i:item[0],status:({P:'blocked',R:'risk',A:'available',U:'unknown'})[item[1]],relation:({X:'past',B:'before',V:'replayable','?':'uncertain'})[item[2]],confidence:({H:'alta',M:'media',L:'baixa'})[item[3]],deadline:item[4],reason:item[5],near:({N:'now',S:'next',O:'other','?':'unknown'})[item[6]],link:({D:'direct',P:'progress',C:'opportunity','?':'unknown'})[item[7]],mission:item[8],requirement:item[9]}:item;
+     if(!x||!Number.isInteger(x.i)||!input[x.i]||!['blocked','risk','available','unknown'].includes(x.status))continue;
+     results.set(x.i,{i:x.i,...(campaignScopedStory(data.rows[x.i],scope)||cleanStoryAnswer(x,witcherRule(game,data.rows[x.i]),data.rows[x.i],data.story,profile,data.game))})
    }
    if(!results.size){const e=Error('O lote não contém avaliações válidas.');e.storyFormat=true;throw e}return [...results.values()]
  }
@@ -335,7 +371,7 @@ function storyData(){return state.game?state.story[progressKey()]:null}
 function storyRecord(a){const d=storyData();return d?.version===STORY_VERSION?d.results?.[a.id]:undefined}
 function blocked(a){return !completed(a)&&storyRecord(a)?.status==='blocked'}
 function storyPanel(){const d=storyData();$('storyInput').value=d?.stage||'';$('storyStages').replaceChildren(...(isWitcher(state.game)?WITCHER_STAGES.map(x=>new Option(x)):[]));updateStoryStatus()}
-function updateStoryStatus(){const d=storyData(),running=state.analysisMode==='story';$('storyStop').classList.toggle('hidden',!running);if(!d?.stage){$('storyApply').disabled=running;$('storyWork').classList.add('hidden');txt('storyStatus','Informe seu marco para avaliar conquistas perdíveis.');txt('storyApply','Avaliar marcos');return}const remaining=state.rows.filter(a=>!completed(a));const checked=remaining.filter(a=>storyRecord(a)).length,total=remaining.length,count=remaining.filter(blocked).length,risk=remaining.filter(a=>storyRecord(a)?.status==='risk').length,unknown=remaining.filter(a=>storyRecord(a)?.status==='unknown').length,available=remaining.filter(a=>storyRecord(a)?.status==='available').length;$('storyWork').classList.remove('hidden');$('storyProgress').style.width=(total?Math.round(100*checked/total):100)+'%';$('storyApply').disabled=running;txt('storyApply',running?'Avaliando…':checked===total?'Reavaliar':checked?'Continuar':'Avaliar marcos');if(!running)txt('storyWorkText',checked===total?'Avaliação concluída. Guias preservados.':checked?'Avaliação parcial salva. Continue quando quiser.':'Pronto para avaliar.');const nearby=remaining.filter(a=>storyRecord(a)?.near==='now'&&!blocked(a)).length;txt('storyStatus',checked+'/'+total+' verificadas · '+nearby+' nesta etapa · '+count+' possivelmente perdidas · '+risk+' em risco · '+unknown+' sem confirmação · '+available+' ainda possíveis.')}
+function updateStoryStatus(){const d=storyData(),running=state.analysisMode==='story';$('storyStop').classList.toggle('hidden',!running);if(!d?.stage){$('storyApply').disabled=running;$('storyWork').classList.add('hidden');txt('storyStatus','Informe seu marco para avaliar conquistas perdíveis.');txt('storyApply','Avaliar marcos');return}const remaining=state.rows.filter(a=>!completed(a));const checked=remaining.filter(a=>storyRecord(a)).length,total=remaining.length,count=remaining.filter(blocked).length,risk=remaining.filter(a=>storyRecord(a)?.status==='risk').length,unknown=remaining.filter(a=>storyRecord(a)?.status==='unknown').length,available=remaining.filter(a=>storyRecord(a)?.status==='available').length;$('storyWork').classList.remove('hidden');$('storyProgress').style.width=(total?Math.round(100*checked/total):100)+'%';$('storyApply').disabled=running;txt('storyApply',running?'Avaliando…':checked===total?'Reavaliar':checked?'Continuar':'Avaliar marcos');if(!running)txt('storyWorkText',checked===total?'Avaliação concluída. Guias preservados.':checked?'Avaliação parcial salva. Continue quando quiser.':'Pronto para avaliar.');const nearby=remaining.filter(a=>storyRecord(a)?.near==='now'&&!blocked(a)).length;txt('storyStatus',(d.profile?.name&&d.profile.confidence!=='baixa'?'Missão interpretada: '+d.profile.name+' · ':'')+checked+'/'+total+' verificadas · '+nearby+' nesta etapa · '+count+' possivelmente perdidas · '+risk+' em risco · '+unknown+' sem confirmação · '+available+' ainda possíveis.')}
 let queuedStory=null;
 function guideLocalKey(appid){return 'sc-guides-v2:'+appid}
 function loadGuideLocal(appid){const old=state.analysis[appid]||{};const saved=read(guideLocalKey(appid),{});state.analysis[appid]=Object.assign(Object.create(null),old,saved);return state.analysis[appid]}
@@ -383,7 +419,7 @@ function render(){
    const box=elem('div','ai'+(ai?'':' pending'));
    if(ai){box.append(elem('strong','',''+(a.description?.trim()?'Como completar':'Descrição estimada')+' · '+({alta:'alta',media:'média',baixa:'baixa'}[ai.confidence]||'baixa')+' confiança'),elem('p','',ai.summary));if(ai.tutorial?.length){const tutorial=elem('div','tutorial');tutorial.append(elem('h4','','Tutorial'));const steps=elem('ol');for(const step of ai.tutorial)steps.append(elem('li','',step));tutorial.append(steps);box.append(tutorial)}if(ai.warning)box.append(elem('p','warn',ai.warning))}
    else{const l=elem('strong','');if(current&&state.analysisMode!=='story')l.append(elem('span','loader'),document.createTextNode('Gerando orientação…'));else l.textContent=state.busy&&state.analysisMode!=='story'?'Na fila da IA':state.models.includes(state.model)?'Orientação pendente':'Aguardando Ollama';box.append(l)}
-   detail.append(box);const sr=storyRecord(a);if(!completed(a)&&sr){const statusLabel={blocked:'Possivelmente perdida nesta campanha',risk:'Em risco — confirme a condição',unknown:'Não foi possível confirmar',available:'Ainda possível, segundo a avaliação'}[sr.status];const note=elem('div','story-warning '+sr.status);note.append(elem('strong','',(sr.near==='now'?'Nesta etapa · ':sr.near==='next'?'Próxima etapa · ':'')+statusLabel),elem('p','',sr.reason||'Sem detalhes confirmados.'));if(sr.sequence)note.append(elem('p','','Ordem na missão: '+sr.sequence+' de '+sr.sequenceTotal));if(sr.deadline)note.append(elem('p','','Marco limite: '+sr.deadline));if([WITCHER_GUIDE,WITCHER_AUCTION_GUIDE,WITCHER_MARRIAGE_GUIDE,WITCHER_ROSE_GUIDE,WITCHER_FINAL_GUIDE].includes(sr.source)){const link=elem('a','','Consultar fonte do marco');link.href=sr.source;link.target='_blank';link.rel='noopener noreferrer';note.append(link)}detail.append(note)}
+   detail.append(box);const sr=storyRecord(a);if(!completed(a)&&sr){const statusLabel={blocked:'Possivelmente perdida nesta campanha',risk:'Em risco — confirme a condição',unknown:'Não foi possível confirmar',available:'Ainda possível, segundo a avaliação'}[sr.status];const note=elem('div','story-warning '+sr.status);note.append(elem('strong','',(sr.near==='now'?(sr.estimated?'Nesta etapa · estimativa da IA · ':'Nesta etapa · '):sr.near==='next'?(sr.estimated?'Próxima etapa · estimativa da IA · ':'Próxima etapa · '):'')+statusLabel),elem('p','',sr.reason||'Sem detalhes confirmados.'));if(sr.sequence)note.append(elem('p','','Ordem na missão: '+sr.sequence+' de '+sr.sequenceTotal));if(sr.deadline)note.append(elem('p','','Marco limite: '+sr.deadline));if([WITCHER_GUIDE,WITCHER_AUCTION_GUIDE,WITCHER_MARRIAGE_GUIDE,WITCHER_ROSE_GUIDE,WITCHER_FINAL_GUIDE].includes(sr.source)){const link=elem('a','','Consultar fonte do marco');link.href=sr.source;link.target='_blank';link.rel='noopener noreferrer';note.append(link)}detail.append(note)}
    const foot=elem('div','footerline'),guide=elem('a','','Consultar guia');guide.href='https://steamcommunity.com/app/'+state.game.id+'/guides/?searchText='+encodeURIComponent(a.title);guide.target='_blank';guide.rel='noopener noreferrer';foot.append(guide);
    const btn=elem('button','mini',ai?'Atualizar IA':'Gerar');btn.type='button';btn.disabled=state.busy||state.loading||(ai&&!state.models.includes(state.model));btn.onclick=()=>state.models.includes(state.model)?analyze([a],null,!!ai):settings(true);if(ai&&!ai.tutorial?.length){const tutorialBtn=elem('button','mini','Gerar tutorial');tutorialBtn.type='button';tutorialBtn.disabled=state.busy||state.loading;tutorialBtn.onclick=()=>state.models.includes(state.model)?analyze([a],null,true,true):settings(true);foot.append(tutorialBtn)}foot.append(btn);detail.append(foot);return detail
  }
@@ -392,7 +428,7 @@ function render(){
   const card=elem('article','achievement'+(completed(a)?' done':'')+(current?' current':'')+(blocked(a)?' blocked':'')+(open?' row-open':''));
   const head=elem('div','ach-row'),toggle=elem('button','ach-toggle'),info=elem('div','ach-title'),title=elem('h3','',a.title),check=elem('label','check'),checkbox=elem('input');
   toggle.type='button';toggle.setAttribute('aria-expanded',String(open));toggle.setAttribute('aria-controls','ach-details-'+index);
-  const tags=[];const sr=completed(a)?null:storyRecord(a);if(sr?.sequence&&!blocked(a))tags.push(sr.sequence+'ª etapa da missão');if(sr?.near==='now'&&!blocked(a))tags.push(sr.status==='unknown'?'Nesta etapa · confirme':'Faça agora');else if(sr?.near==='next'&&!blocked(a))tags.push('Próxima etapa');if(blocked(a))tags.push('Possivelmente perdida');else if(sr?.status==='risk')tags.push('Em risco');if(current)tags.push(state.analysisMode==='story'?'Verificando marco…':'IA gerando…');info.append(title);if(a.dlc)info.append(elem('small','dlc-mini','DLC · '+a.dlc.name));if(tags.length)info.append(elem('small',blocked(a)?'blocked-mini':sr?.near==='now'?'near-mini':sr?.near==='next'?'next-mini':a.dlc?'dlc-mini':'',tags.join(' · ')));info.append(elem('small','mobile-meta',label(a)+(a.percent!=null?' · '+Number(a.percent).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%':'')));
+  const tags=[];const sr=completed(a)?null:storyRecord(a);if(sr?.sequence&&!blocked(a))tags.push(sr.sequence+'ª etapa da missão');if(sr?.near==='now'&&!blocked(a))tags.push(sr.estimated?(sr.link==='direct'?'Provável nesta missão':sr.link==='progress'?'Avance nesta missão':'Oportunidade nesta missão'):sr.status==='unknown'?'Nesta etapa · confirme':'Faça agora');else if(sr?.near==='next'&&!blocked(a))tags.push('Próxima etapa');if(blocked(a))tags.push('Possivelmente perdida');else if(sr?.status==='risk')tags.push('Em risco');if(current)tags.push(state.analysisMode==='story'?'Verificando marco…':'IA gerando…');info.append(title);if(a.dlc)info.append(elem('small','dlc-mini','DLC · '+a.dlc.name));if(tags.length)info.append(elem('small',blocked(a)?'blocked-mini':sr?.near==='now'?'near-mini':sr?.near==='next'?'next-mini':a.dlc?'dlc-mini':'',tags.join(' · ')));info.append(elem('small','mobile-meta',label(a)+(a.percent!=null?' · '+Number(a.percent).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%':'')));
   const l=label(a),rarity=elem('span','rarity-cell',a.percent==null?'—':Number(a.percent).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%'),difficulty=elem('span','ach-difficulty',l),action=elem('span','row-action',open?'Fechar':'Detalhes');
   checkbox.type='checkbox';checkbox.checked=completed(a);checkbox.onchange=()=>setDone(a,checkbox.checked);checkbox.setAttribute('aria-label','Marcar '+a.title+' como concluída');check.append(checkbox,document.createTextNode(completed(a)?'Concluída':'Pendente'));
   toggle.append(img(a.icon,'achicon',a.title),info,difficulty,rarity,action);head.append(toggle,check);card.append(head);
@@ -571,21 +607,21 @@ async function analyze(rows,storyContext=null,overwrite=false,tutorialOnly=false
 $('stopBtn').onclick=()=>{state.stop=true;$('stopBtn').disabled=true;txt('analysisText','Interrompendo solicitação…');activeAnalysis?.abort()};
 
 // Story analyses have a separate runner and storage. They never access or save guide text.
-const STORY_BATCH_SIZE=8;
+const STORY_BATCH_SIZE=4;
 async function analyzeStory(rows,stage){
  if(state.busy||!rows.length||!state.models.includes(state.model))return;
  const key=progressKey(),snapshot=state.story[key],game=state.game.id,gameName=state.game.name,model=state.model;
  const controller=new AbortController();activeAnalysis=controller;state.busy=true;state.stop=false;state.analysisMode='story';
  $('storyStop').disabled=false;$('storyApply').disabled=true;$('syncBtn').disabled=true;$('searchBtn').disabled=true;render();notice('');
- let timer=null,started=Date.now(),received=0,current=0,activeCount=0,finished=0;
+ let timer=null,started=Date.now(),received=0,current=0,activeCount=0,finished=0,identifying=true,profile=snapshot.profile||null;
  const valid=()=>!state.stop&&!controller.signal.aborted&&state.story[key]===snapshot;
- function status(){const seconds=Math.floor((Date.now()-started)/1000);txt('storyWorkText','Lote '+(Math.floor(current/STORY_BATCH_SIZE)+1)+' de '+Math.ceil(rows.length/STORY_BATCH_SIZE)+' · '+activeCount+' conquistas · '+(received?'IA respondendo':'Aguardando Ollama')+' · '+seconds+'s')}
- function storeBatch(batch,items){if(!valid())return;for(const item of items){const a=batch[item.i];if(!a||snapshot.results[a.id]?.source)continue;snapshot.results[a.id]={status:item.status,reason:item.reason,deadline:item.deadline,confidence:item.confidence,near:item.near||'unknown'};finished++}save('sc-story-v1',state.story);render()}
+ function status(){const seconds=Math.floor((Date.now()-started)/1000);txt('storyWorkText',identifying?'Identificando missão e objetivos · '+seconds+'s':'Lote '+(Math.floor(current/STORY_BATCH_SIZE)+1)+' de '+Math.ceil(rows.length/STORY_BATCH_SIZE)+' · '+activeCount+' conquistas · '+(received?'IA respondendo':'Aguardando Ollama')+' · '+seconds+'s')}
+ function storeBatch(batch,items){if(!valid())return;for(const item of items){const a=batch[item.i];if(!a||snapshot.results[a.id]?.source)continue;snapshot.results[a.id]={status:item.status,reason:item.reason,deadline:item.deadline,confidence:item.confidence,near:item.near||'unknown',link:item.link||'unknown',estimated:!!item.estimated};finished++}save('sc-story-v1',state.story);render()}
  async function evaluate(batch){
    if(!valid()||!batch.length)return;
    activeCount=batch.length;started=Date.now();received=0;status();
    let items;
-   try{items=await api('story',{game:gameName,appid:game,model,rows:batch,story:stage,signal:controller.signal,onChunk:e=>{received=e.received}})}
+   try{items=await api('story',{game:gameName,appid:game,model,rows:batch,story:stage,profile,signal:controller.signal,onChunk:e=>{received=e.received}})}
    catch(e){if(!valid())return;if(!e.storyFormat)throw e;if(batch.length>1){const mid=Math.ceil(batch.length/2);await evaluate(batch.slice(0,mid));await evaluate(batch.slice(mid));return}items=[]}
    if(!valid())return;
    storeBatch(batch,items);
@@ -594,7 +630,9 @@ async function analyzeStory(rows,stage){
    if(missing.length)storeBatch(batch,missing.map(a=>({i:batch.indexOf(a),status:'unknown',reason:'O modelo não confirmou o requisito. Reavalie se necessário.',deadline:'',confidence:'baixa'})))
  }
  try{
-   timer=setInterval(status,1000);
+   timer=setInterval(status,1000);status();
+   if(!profile){profile=await api('mission-profile',{game:gameName,model,story:stage,signal:controller.signal,onChunk:e=>{received=e.received}});if(!valid())return;snapshot.profile=profile;save('sc-story-v1',state.story)}
+   identifying=false;rows=rows.map(a=>({...a,guide:record(a)})).sort((a,b)=>missionCandidateScore(b,stage,profile,gameName)-missionCandidateScore(a,stage,profile,gameName));
    for(let i=0;i<rows.length&&valid();i+=STORY_BATCH_SIZE){current=i;await evaluate(rows.slice(i,i+STORY_BATCH_SIZE))}
    if(valid())notice(finished+' conquistas avaliadas. As descrições e os tutoriais permanecem intactos.',true);
  }catch(e){if(valid())notice(e.message+' Avaliação parcial salva. Clique em Continuar para retomar.')}
@@ -605,7 +643,7 @@ async function analyzeStory(rows,stage){
  }
 }
 $('storyStop').onclick=()=>{if(state.analysisMode!=='story')return;state.stop=true;$('storyStop').disabled=true;txt('storyWorkText','Pausando…');activeAnalysis?.abort()};
-function startStory(stage,force=false){if(!state.game||state.loading)return;const key=progressKey();if(force||state.story[key]?.stage!==stage||state.story[key]?.version!==STORY_VERSION){state.story[key]={stage,version:STORY_VERSION,results:{}}}const data=state.story[key],scope=storyCampaign(state.game,stage,state.rows);for(const a of state.rows){if(completed(a))continue;const verified=campaignScopedStory(a,scope)||eventScopedStory(state.game,a,stage)||verifiedStory(state.game,a,stage);if(verified)data.results[a.id]=verified}save('sc-story-v1',state.story);storyPanel();$('sort').value='near';render();const rows=state.rows.filter(a=>!completed(a)&&!storyRecord(a));if(!rows.length){notice('Marco avaliado. Os guias não foram alterados.',true);return}if(!state.models.includes(state.model)){notice('Marcos documentados aplicados. Conecte o Ollama para avaliar as demais conquistas.',true);settings(true);return}autoStoryRuns.add(key+':'+stage);void analyzeStory(rows,stage)}
+function startStory(stage,force=false){if(!state.game||state.loading)return;const key=progressKey();if(force||state.story[key]?.stage!==stage||state.story[key]?.version!==STORY_VERSION){state.story[key]={stage,version:STORY_VERSION,results:{}}}const data=state.story[key],scope=storyCampaign(state.game,stage,state.rows);for(const a of state.rows){if(completed(a))continue;const verified=campaignScopedStory(a,scope)||verifiedStory(state.game,a,stage);if(verified)data.results[a.id]=verified}save('sc-story-v1',state.story);storyPanel();$('sort').value='near';render();const rows=state.rows.filter(a=>!completed(a)&&!storyRecord(a));if(!rows.length){notice('Marco avaliado. Os guias não foram alterados.',true);return}if(!state.models.includes(state.model)){notice('Marcos documentados aplicados. Conecte o Ollama para avaliar as demais conquistas.',true);settings(true);return}autoStoryRuns.add(key+':'+stage);void analyzeStory(rows,stage)}
 $('storyApply').onclick=()=>{const stage=$('storyInput').value.trim();if(!stage){notice('Informe a missão ou capítulo atual.');return}const remaining=state.rows.filter(a=>!completed(a)),same=storyData()?.stage===stage&&storyData()?.version===STORY_VERSION,partial=same&&remaining.some(a=>!storyRecord(a)),force=!partial;if(state.busy){queuedStory={stage,force};state.stop=true;activeAnalysis?.abort()}else startStory(stage,force)};
 $('storyClear').onclick=()=>{if(!state.game)return;clearStoryImage();queuedStory=null;if(state.analysisMode==='story'){state.stop=true;activeAnalysis?.abort()}delete state.story[progressKey()];save('sc-story-v1',state.story);storyPanel();if($('sort').value==='near')$('sort').value='easy';render()};
 $('analyzeBtn').onclick=()=>analyze(state.rows.filter(a=>!record(a)).sort((a,b)=>Number(completed(a))-Number(completed(b))||score(a)-score(b)));
