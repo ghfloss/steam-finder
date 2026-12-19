@@ -67,14 +67,16 @@ async function generateLocal(body,signal,onChunk){
  }finally{clearTimeout(timeout);clearTimeout(hardTimeout);signal?.removeEventListener('abort',cancel);if(reader){try{await reader.cancel()}catch{}reader.releaseLock()}}
 }
 
-const STORY_VERSION=7;
+const STORY_VERSION=8;
+const WITCHER_ROSE_GUIDE='https://steamcommunity.com/sharedfiles/filedetails/?id=3540374782';
+const WITCHER_FINAL_GUIDE='https://www.neoseeker.com/the-witcher-3-hearts-of-stone/Whatsoever_a_Man_Soweth';
 const WITCHER_GUIDE='https://steamcommunity.com/sharedfiles/filedetails/?id=2213764030';
 const WITCHER_AUCTION_GUIDE='https://www.neoseeker.com/the-witcher-3-hearts-of-stone/Open_Sesame';
 const WITCHER_MARRIAGE_GUIDE='https://www.neoseeker.com/the-witcher-3-hearts-of-stone/Scenes_From_a_Marriage';
 const WITCHER_WEDDING_GUIDE='https://www.neoseeker.com/the-witcher-3-hearts-of-stone/Dead_Mans_Party';
 const normStory=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const WITCHER_STAGES=[
- 'Já entrei na Ilha da Neblina','A Batalha de Kaer Morhen','Sangue no Campo de Batalha','Montanha Careca','Preparativos Finais','Cegamente Óbvio','A Grande Fuga','O Troco','Através do Tempo e do Espaço','Preparativos de Batalha','A Pedra Solar','Sobre Gelo Fino','Terminei o jogo base','Estou no casamento (Festa Bem Morta)','Já terminei a festa de casamento','Estou no leilão (Abre-te Sésamo!)','Vá até a cabana do herbalista e diga a senha (Abre-te Sésamo)','Cenas de um Casamento','O que quer que um homem plante','Terminei Hearts of Stone','Rastros de sangue','A noite das longas presas','Tesham Mutna','Terminei Blood and Wine'
+ 'Já entrei na Ilha da Neblina','A Batalha de Kaer Morhen','Sangue no Campo de Batalha','Montanha Careca','Preparativos Finais','Cegamente Óbvio','A Grande Fuga','O Troco','Através do Tempo e do Espaço','Preparativos de Batalha','A Pedra Solar','Sobre Gelo Fino','Terminei o jogo base','Estou no casamento (Festa Bem Morta)','Já terminei a festa de casamento','Estou no leilão (Abre-te Sésamo!)','Vá até a cabana do herbalista e diga a senha (Abre-te Sésamo)','Cenas de um Casamento','Uma Rosa em Campo Vermelho','O que quer que um homem plante','Terminei Hearts of Stone','Rastros de sangue','A noite das longas presas','Tesham Mutna','Terminei Blood and Wine'
 ];
 const WITCHER_RULES=[
  {titles:['amizade colorida','friends with benefits'],cut:'isle',deadline:'Entrada na Ilha da Neblina',reason:'A sequência de missões de Keira Metz precisa ser encerrada antes da entrada na Ilha da Neblina.'},
@@ -138,11 +140,11 @@ function witcherRule(game,a){if(!isWitcher(game))return null;return WITCHER_RULE
 
 
 const STORY_MISSION_CATALOG=[
- {key:'rose',name:'Uma Rosa em Campo Vermelho',dlc:'Hearts of Stone',source:'https://www.neoseeker.com/the-witcher-3-hearts-of-stone/Rose_on_a_Red_Field',aliases:['Uma Rosa em Campo Vermelho','Rosa em Campo Vermelho','Rose on a Red Field','A Rose on a Red Field']},
+ {key:'rose',name:'Uma Rosa em Campo Vermelho',dlc:'Hearts of Stone',achievements:['rosa selvagem sem espinhos','wild rose dethorned'],source:'https://www.neoseeker.com/the-witcher-3-hearts-of-stone/Rose_on_a_Red_Field',aliases:['Uma Rosa em Campo Vermelho','Rosa em Campo Vermelho','Rose on a Red Field','A Rose on a Red Field']},
  {key:'paint',name:'Cenas de um Casamento',dlc:'Hearts of Stone',source:WITCHER_MARRIAGE_GUIDE,aliases:['Cenas de um Casamento','Cena de um Casamento','Scenes from a Marriage']},
  {key:'wedding',name:'Festa Bem Morta',dlc:'Hearts of Stone',source:WITCHER_WEDDING_GUIDE,aliases:['Festa Bem Morta','Dead Mans Party','Dead Man’s Party']},
  {key:'auctionQuest',name:'Abre-te Sésamo',dlc:'Hearts of Stone',source:WITCHER_AUCTION_GUIDE,aliases:['Abre-te Sésamo','Open Sesame']},
- {key:'hosFinal',name:'O que quer que um homem plante',dlc:'Hearts of Stone',source:WITCHER_GUIDE,aliases:['O que quer que um homem plante','Whatsoever a Man Soweth']},
+ {key:'hosFinal',name:'O que quer que um homem plante',dlc:'Hearts of Stone',achievements:['pacta sunt servanda'],source:WITCHER_FINAL_GUIDE,aliases:['O que quer que um homem plante','Whatsoever a Man Soweth']},
  ...[ ['A Ilha da Neblina','Isle of Mists'],['A Batalha de Kaer Morhen','Battle of Kaer Morhen'],['Sangue no Campo de Batalha','Blood on the Battlefield'],['Preparativos Finais','Final Preparations'],['Preparativos de Batalha','Battle Preparations']].map(aliases=>({key:'base',name:aliases[0],dlc:'',source:WITCHER_GUIDE,aliases})),
  ...[['Rastros de sangue','Blood Run'],['A noite das longas presas','The Night of Long Fangs'],['Tesham Mutna'],['Capture o castelo','Capture the Castle']].map(aliases=>({key:'bw',name:aliases[0],dlc:'Blood and Wine',source:WITCHER_GUIDE,aliases}))
 ];
@@ -170,6 +172,11 @@ function witcherLocalStage(stage){
  if(exact('Já terminei a festa de casamento','Já terminei o casamento','Terminei o casamento','Já saí do casamento','Saí do casamento','Casamento concluído','Festa Bem Morta concluída','Completed Dead Man’s Party'))return 'weddingDone';
  if(!/\b(?:ainda nao|nao cheguei|antes de|vou iniciar)\b/.test(t)&&((/\b(?:cabana|casa)\b/.test(t)&&/\bherbalista\b/.test(t)&&/\b(?:senha|oxenfurt|abra te sesamo)\b/.test(t))||(/\bherbalist\b/.test(t)&&/\b(?:hut|password)\b/.test(t)&&/\b(?:open sesame|oxenfurt)\b/.test(t))))return 'auctionAfter';
  if(exact('Já terminei o leilão','Terminei o leilão','Leilão concluído','Já saí do leilão','Já concluí Abre-te Sésamo'))return 'auctionDone';
+ if(['rose','hosFinal'].includes(identified?.key)){
+   if(/\b(?:ainda nao|antes de|nao cheguei|vou iniciar)\b/.test(t))return '';
+   if(/^(?:ja )?(?:terminei|conclui|completei|finalizei|completed)\b/.test(t))return identified.key+'Done';
+   return identified.key;
+ }
  if(identified?.key==='paint'&&/^(?:ja )?(?:terminei|conclui|completei|finalizei|completed) (?:a missao )?(?:cenas? de um casamento|scenes from a marriage)\b/.test(t))return 'paintDone';
  if(identified?.key==='paint'&&!/\b(?:ainda nao|antes de|nao cheguei)\b/.test(t))return /\b(?:mansao|manor|propriedade)\b/.test(t)?'paintStart':'paint';
  if(exact('Mundo Pintado','Mundo Pintado da Iris','Estou no Mundo Pintado','Memórias de Iris'))return 'paint';
@@ -202,8 +209,23 @@ function storyPriority(result){
  return 7;
 }
 
+// Confirmed mission-to-achievement associations, independent of guide generation or model output.
+function documentedMissionStory(game,a,stage){
+ if(!isWitcher(game))return null;
+ const local=witcherLocalStage(stage),mission=resolveStoryMission(game,stage),title=normStory(a.title);
+ if(mission?.key==='rose'&&['rose','roseDone'].includes(local)&&mission.achievements.includes(title)){
+   return {status:'available',near:local==='rose'?'now':'other',reason:'Esta missão envolve os cavaleiros decaídos da Rosa Flamejante. Aproveite para derrotá-los e saquear os baús. A conquista exige limpar e saquear os oito acampamentos; terminar apenas a missão não basta.',deadline:'',confidence:'alta',source:WITCHER_ROSE_GUIDE};
+ }
+ if(title==='pacta sunt servanda'){
+   if(local==='hosFinal')return {status:'available',near:'now',reason:'Conclua O que quer que um homem plante, a missão final de Hearts of Stone. A conquista é concedida ao terminar a expansão.',deadline:'',confidence:'alta',source:WITCHER_FINAL_GUIDE};
+   if(local==='hosFinalDone')return {status:'unknown',near:'other',reason:'A missão final foi indicada como concluída. Sincronize com a Steam para confirmar a conquista.',deadline:'',confidence:'alta',source:WITCHER_FINAL_GUIDE};
+   if(mission?.dlc==='Hearts of Stone'&&mission.key!=='hosFinal'||local&&local!=='hosFinal')return {status:'unknown',near:'other',reason:'Esta conquista depende de terminar a expansão, não de concluir a missão atual. Será priorizada quando chegar à missão final.',deadline:'',confidence:'alta',source:WITCHER_FINAL_GUIDE};
+ }
+ return null;
+}
 function verifiedStory(game,a,stage){
- const rule=witcherRule(game,a);if(!rule)return null;const flags=witcherMilestones(stage),local=witcherLocalStage(stage);if(['paint','paintStart','paintDone'].includes(local))flags.add('hoswishes');if(local==='paintDone')flags.add('hospaint');
+ const linked=documentedMissionStory(game,a,stage);if(linked)return linked;
+ const rule=witcherRule(game,a);if(!rule)return null;const flags=witcherMilestones(stage),local=witcherLocalStage(stage);if(['paint','paintStart','paintDone','hosFinal','hosFinalDone'].includes(local))flags.add('hoswishes');if(['paintDone','hosFinal','hosFinalDone'].includes(local))flags.add('hospaint');
  if(flags.has(rule.cut))return {status:'blocked',near:'other',reason:rule.reason+' Como consta pendente na lista, considere voltar a um save anterior. Confirme a sincronização com a Steam.',deadline:rule.deadline,confidence:'alta',source:WITCHER_GUIDE};
  const nearby=witcherNearby(rule,stage);if(nearby)return nearby;
  if(rule.risk&&flags.has(rule.risk))return {status:'risk',near:'other',reason:rule.riskReason,deadline:rule.deadline,confidence:'alta',source:WITCHER_GUIDE};
@@ -237,7 +259,7 @@ function eventScopedStory(game,a,stage){
 function storyEvidence(a,stage,deadline,reason){
  const generic=new Set(['jogo','missao','missoes','historia','evento','eventos','capitulo','capitulos','atual','etapa','conquista','conquistas','faca','fazer','termine','terminar','complete','completar','conclua','concluir','participe','atividades','todas','todos','antes','depois','prazo','durante','ainda','possivel','perdida','risco','agora','estou','esta','fim','final','progresso','condicao','objetivo','requisito','derrote','mate','collect','achieve','quest','mission','finish','during','before','after','game','event','current','chapter']);
  const words=t=>new Set(normStory(t).split(' ').filter(w=>w.length>=4&&!generic.has(w)));
- const goal=words((a?.title||'')+' '+(a?.description||'')),context=words(stage),proof=words(deadline+' '+reason);
+ const goal=words((a?.title||'')+' '+(a?.description||'')),context=words(stage),proof=words(deadline+' '+reason),dlcWords=words(a?.dlc?.name||'');for(const w of dlcWords)goal.delete(w);
  return [...goal].some(w=>context.has(w)&&proof.has(w));
 }
 function cleanStoryAnswer(x,known,a,stage){
@@ -258,7 +280,7 @@ async function api(path,data={}) {
  if(path==='story'){
    const game={id:data.appid,name:data.game},scope=storyCampaign(game,data.story,data.rows);
    const input=data.rows.map((a,i)=>[i,String(a.title||'').slice(0,120),String(a.description||'').slice(0,240),a.dlc?.name||'',witcherRule(game,a)?.deadline||'']);
-   const prompt='Classifique conquistas PENDENTES no save atual, sem escrever guias. Compare missão atual com prazos irreversíveis; não assuma novo jogo, reload ou replay inexistente. DLC tem cronologia própria. Nunca associe uma conquista de outra expansão à missão atual. Use P=perdida apenas se souber que o único evento/prazo já passou; R=risco APENAS quando um requisito específico da conquista tem prazo irreversível comprovadamente ligado à missão atual; caso contrário U; A=disponível somente com evidência; U=desconhecida. Relação: X=prazo passado, B=antes do prazo, V=repetível neste save, ?=incerta. Confiança: H=alta,M=média,L=baixa. Proximidade independente: N=objetivo diretamente executável nesta missão/local/evento; S=objetivo ligado a uma etapa imediatamente posterior; O=outras atividades; ?=não sabe. NÃO marque N apenas por ser fácil, ter mesma DLC ou estar disponível em geral. R exige ligação direta entre o objetivo desta conquista e o prazo desta missão, NÃO apenas que esteja pendente. Se não conhece essa ligação, use U e ?. Um único evento não coloca outras conquistas em risco. Se for perdível na etapa atual, R e N; diga qual condição precisa ser feita agora. Não invente. Responda JSON compacto, um array por índice: {"items":[[0,"R","B","H","fim do evento","complete a atividade durante a missão","N"],[1,"U","?","L","","","?"]]}. Motivo em português, até 12 palavras; U pode ter motivo vazio. Dados por linha: índice,título,objetivo,DLC,marco documentado. Jogo:'+JSON.stringify(data.game)+ '; Atual:'+JSON.stringify(data.story)+'; Expansão atual:'+JSON.stringify(scope?.name||'não identificada')+'; Dados:'+JSON.stringify(input);
+   const prompt='Classifique conquistas PENDENTES no save atual, sem escrever guias. Compare missão atual com prazos irreversíveis; não assuma novo jogo, reload ou replay inexistente. DLC tem cronologia própria. Nunca associe uma conquista de outra expansão à missão atual. Use P=perdida apenas se souber que o único evento/prazo já passou; R=risco APENAS quando um requisito específico da conquista tem prazo irreversível comprovadamente ligado à missão atual; caso contrário U; A=disponível somente com evidência; U=desconhecida. Relação: X=prazo passado, B=antes do prazo, V=repetível neste save, ?=incerta. Confiança: H=alta,M=média,L=baixa. Proximidade independente: N=objetivo diretamente executável nesta missão/local/evento; S=objetivo ligado a uma etapa imediatamente posterior; O=outras atividades; ?=não sabe. NÃO marque N apenas por ser fácil, ter mesma DLC ou estar disponível em geral. Conquistas por terminar uma expansão ou campanha não são próximas só porque a missão pertence à expansão, somente se estiver na etapa final comprovada. R exige ligação direta entre o objetivo desta conquista e o prazo desta missão, NÃO apenas que esteja pendente. Se não conhece essa ligação, use U e ?. Um único evento não coloca outras conquistas em risco. Se for perdível na etapa atual, R e N; diga qual condição precisa ser feita agora. Não invente. Responda JSON compacto, um array por índice: {"items":[[0,"R","B","H","fim do evento","complete a atividade durante a missão","N"],[1,"U","?","L","","","?"]]}. Motivo em português, até 12 palavras; U pode ter motivo vazio. Dados por linha: índice,título,objetivo,DLC,marco documentado. Jogo:'+JSON.stringify(data.game)+ '; Atual:'+JSON.stringify(data.story)+'; Expansão atual:'+JSON.stringify(scope?.name||'não identificada')+'; Dados:'+JSON.stringify(input);
    const r=await generateLocal({model:data.model,prompt,format:'json',keep_alive:'5m',options:{temperature:0,num_ctx:4096,num_predict:Math.min(1000,120+input.length*100)}},data.signal,data.onChunk);
    let items;try{items=JSON.parse(r.response).items;if(!Array.isArray(items))throw Error()}catch{const e=Error('Resposta incompleta da IA para este lote.');e.storyFormat=true;throw e}
    const results=new Map();for(const item of items){
@@ -361,7 +383,7 @@ function render(){
    const box=elem('div','ai'+(ai?'':' pending'));
    if(ai){box.append(elem('strong','',''+(a.description?.trim()?'Como completar':'Descrição estimada')+' · '+({alta:'alta',media:'média',baixa:'baixa'}[ai.confidence]||'baixa')+' confiança'),elem('p','',ai.summary));if(ai.tutorial?.length){const tutorial=elem('div','tutorial');tutorial.append(elem('h4','','Tutorial'));const steps=elem('ol');for(const step of ai.tutorial)steps.append(elem('li','',step));tutorial.append(steps);box.append(tutorial)}if(ai.warning)box.append(elem('p','warn',ai.warning))}
    else{const l=elem('strong','');if(current&&state.analysisMode!=='story')l.append(elem('span','loader'),document.createTextNode('Gerando orientação…'));else l.textContent=state.busy&&state.analysisMode!=='story'?'Na fila da IA':state.models.includes(state.model)?'Orientação pendente':'Aguardando Ollama';box.append(l)}
-   detail.append(box);const sr=storyRecord(a);if(!completed(a)&&sr){const statusLabel={blocked:'Possivelmente perdida nesta campanha',risk:'Em risco — confirme a condição',unknown:'Não foi possível confirmar',available:'Ainda possível, segundo a avaliação'}[sr.status];const note=elem('div','story-warning '+sr.status);note.append(elem('strong','',(sr.near==='now'?'Nesta etapa · ':sr.near==='next'?'Próxima etapa · ':'')+statusLabel),elem('p','',sr.reason||'Sem detalhes confirmados.'));if(sr.sequence)note.append(elem('p','','Ordem na missão: '+sr.sequence+' de '+sr.sequenceTotal));if(sr.deadline)note.append(elem('p','','Marco limite: '+sr.deadline));if([WITCHER_GUIDE,WITCHER_AUCTION_GUIDE,WITCHER_MARRIAGE_GUIDE].includes(sr.source)){const link=elem('a','','Consultar fonte do marco');link.href=sr.source;link.target='_blank';link.rel='noopener noreferrer';note.append(link)}detail.append(note)}
+   detail.append(box);const sr=storyRecord(a);if(!completed(a)&&sr){const statusLabel={blocked:'Possivelmente perdida nesta campanha',risk:'Em risco — confirme a condição',unknown:'Não foi possível confirmar',available:'Ainda possível, segundo a avaliação'}[sr.status];const note=elem('div','story-warning '+sr.status);note.append(elem('strong','',(sr.near==='now'?'Nesta etapa · ':sr.near==='next'?'Próxima etapa · ':'')+statusLabel),elem('p','',sr.reason||'Sem detalhes confirmados.'));if(sr.sequence)note.append(elem('p','','Ordem na missão: '+sr.sequence+' de '+sr.sequenceTotal));if(sr.deadline)note.append(elem('p','','Marco limite: '+sr.deadline));if([WITCHER_GUIDE,WITCHER_AUCTION_GUIDE,WITCHER_MARRIAGE_GUIDE,WITCHER_ROSE_GUIDE,WITCHER_FINAL_GUIDE].includes(sr.source)){const link=elem('a','','Consultar fonte do marco');link.href=sr.source;link.target='_blank';link.rel='noopener noreferrer';note.append(link)}detail.append(note)}
    const foot=elem('div','footerline'),guide=elem('a','','Consultar guia');guide.href='https://steamcommunity.com/app/'+state.game.id+'/guides/?searchText='+encodeURIComponent(a.title);guide.target='_blank';guide.rel='noopener noreferrer';foot.append(guide);
    const btn=elem('button','mini',ai?'Atualizar IA':'Gerar');btn.type='button';btn.disabled=state.busy||state.loading||(ai&&!state.models.includes(state.model));btn.onclick=()=>state.models.includes(state.model)?analyze([a],null,!!ai):settings(true);if(ai&&!ai.tutorial?.length){const tutorialBtn=elem('button','mini','Gerar tutorial');tutorialBtn.type='button';tutorialBtn.disabled=state.busy||state.loading;tutorialBtn.onclick=()=>state.models.includes(state.model)?analyze([a],null,true,true):settings(true);foot.append(tutorialBtn)}foot.append(btn);detail.append(foot);return detail
  }
