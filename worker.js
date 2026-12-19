@@ -156,5 +156,63 @@ async function steamAuth(request,u,env,json){
   return authRedirect(allowedNext(txn.next),[authCookie(STATE_COOKIE,'',0),authCookie(SESSION_COOKIE,session,AUTH_TTL)]);
 }
 
-export default {async fetch(request,env){let u=new URL(request.url),json=(d,status=200)=>Response.json(d,{status,headers:{'Cache-Control':'no-store'}});try{if(u.pathname==='/api/session'||u.pathname.startsWith('/auth/steam/'))return await steamAuth(request,u,env,json);if(u.pathname==='/api/achievements'||u.pathname==='/api/achievement-progress')return await achievementRoute(u,env,json);if(u.pathname==='/health')return json({version:'3.3',database:!!env.DB,steamKeyConfigured:!!env.STEAM_API_KEY});if(u.pathname==='/games'){let q=(u.searchParams.get('q')||'').trim().slice(0,180);if(q.length<2)return json([]);let k=new Request(u.origin+'/__cache/hub-games?'+new URLSearchParams({q})),hit=await caches.default.match(k);if(hit)return json(await hit.json());let direct=q.match(/^\d{1,10}$/)?.[0]||q.match(/steampowered\.com\/app\/(\d{1,10})/i)?.[1],out;if(direct){let d=await req('https://store.steampowered.com/api/appdetails?'+new URLSearchParams({appids:direct,l:'brazilian'}));let g=d[direct]?.data;out=g?[{id:Number(direct),name:g.name}]:[]}else{let d=await req('https://store.steampowered.com/api/storesearch/?'+new URLSearchParams({term:q,l:'brazilian',cc:'BR'}));out=(d.items||[]).filter(x=>x.type==='app').map(x=>({id:x.id,name:x.name}))}try{await caches.default.put(k,Response.json(out,{headers:{'Cache-Control':'public, max-age=900'}}))}catch{}return json(out)}if(u.pathname==='/search'){let nick=(u.searchParams.get('nick')||'').trim(),appid=u.searchParams.get('appid')||'',mode=u.searchParams.get('mode');if(nick.length<2||nick.length>180||!/^\d{1,10}$/.test(appid))return json({error:'Informe nick e jogo válidos.'},400);if(!env.STEAM_API_KEY)return json({error:'Configure o segredo STEAM_API_KEY no Cloudflare.'},503);let cacheKey=new Request(u.origin+'/__cache/search?'+new URLSearchParams({nick,appid,mode:mode||'either'}));let cached=env.DB?null:await caches.default.match(cacheKey);if(cached)return json(await cached.json());let data=env.DB?await hybrid(env.DB,nick,appid,mode,env.STEAM_API_KEY):await search(nick,appid,mode,env.STEAM_API_KEY);if(!env.DB)data.warnings.push('Banco D1 ainda não conectado.');if(!env.DB&&!data.warnings.some(w=>w.includes('HTTP 429')||w.includes('pausa preventiva'))){await caches.default.put(cacheKey,Response.json(data,{headers:{'Cache-Control':'public, max-age=90'}}))}return json(data)}return env.ASSETS.fetch(request)}catch(e){if(e instanceof SearchBusy)return json({error:e.message,code:'SEARCH_BUSY'},409);if(e instanceof SteamRateLimit)return Response.json({error:e.message,retryAfter:e.seconds,source:e.source,code:e.cached?'LOCAL_COOLDOWN':'STEAM_HTTP_429'},{status:429,headers:{'Retry-After':String(e.seconds),'Cache-Control':'no-store'}});return json({error:e.message},502)}}};
+// Persistent guide library. Account-scoped, write-once by default; explicit updates replace a guide.
+async function guideLibrary(request,u,env,json){
+  const session=await sessionFrom(request,env);
+  if(!session)return json({storage:'local',reason:'login',guides:[]});
+  if(!env.GUIDE_STORE&&!env.DB)return json({storage:'local',reason:'database',guides:[]});
+  if(!['GET','POST'].includes(request.method))return json({error:'Método inválido.'},405);
+  if(request.method==='POST'&&request.headers.get('Origin')!==u.origin)return json({error:'Origem inválida.'},403);
+  let appid=u.searchParams.get('appid')||'',entries=[];
+  if(request.method==='POST'){
+    if(Number(request.headers.get('Content-Length')||0)>64000)return json({error:'Dados muito grandes.'},413);
+    try{const body=await request.text();if(body.length>64000)return json({error:'Dados muito grandes.'},413);const data=JSON.parse(body);appid=String(data.appid||'');entries=data.entries;if(!Array.isArray(entries)||!entries.length||entries.length>20)return json({error:'Lote inválido.'},400)}catch{return json({error:'Dados inválidos.'},400)}
+  }
+  if(!/^\d{1,10}$/.test(appid))return json({error:'Jogo inválido.'},400);
+  const normalized=[];
+  for(const entry of entries){
+    const id=entry?.id,g=entry?.guide;
+    if(typeof id!=='string'||!id.trim()||id.length>200||!g||typeof g.summary!=='string'||!g.summary.trim())return json({error:'Guia inválido.'},400);
+    const guide={summary:g.summary.trim().slice(0,1100),score:Number.isInteger(g.score)&&g.score>=1&&g.score<=5?g.score:null,warning:typeof g.warning==='string'?g.warning.slice(0,500):'',confidence:['alta','media','baixa'].includes(g.confidence)?g.confidence:'baixa'};
+    normalized.push({id,guide,overwrite:entry.overwrite===true});
+  }
+  try{
+    if(env.GUIDE_STORE){
+      const store=env.GUIDE_STORE.get(env.GUIDE_STORE.idFromName(session.steamid+':'+appid));
+      const result=await store.fetch('https://internal/guides',request.method==='POST'?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(normalized)}:{method:'GET'});
+      if(!result.ok)throw Error('Guide store unavailable');
+      return json(await result.json());
+    }
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS hub_guides (steamid TEXT NOT NULL, appid TEXT NOT NULL, achievement_id TEXT NOT NULL, payload TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY (steamid,appid,achievement_id))").run();
+    if(normalized.length){
+      const writes=normalized.map(entry=>env.DB.prepare("INSERT INTO hub_guides(steamid,appid,achievement_id,payload,updated) VALUES(?,?,?,?,?) ON CONFLICT(steamid,appid,achievement_id) "+(entry.overwrite?"DO UPDATE SET payload=excluded.payload,updated=excluded.updated":"DO NOTHING")).bind(session.steamid,appid,entry.id,JSON.stringify(entry.guide),Date.now()));
+      await env.DB.batch(writes);
+    }
+    let rows=(await env.DB.prepare("SELECT achievement_id,payload,updated FROM hub_guides WHERE steamid=? AND appid=? LIMIT 5000").bind(session.steamid,appid).all()).results||[];
+    if(normalized.length){const ids=new Set(normalized.map(entry=>entry.id));rows=rows.filter(r=>ids.has(r.achievement_id))}
+    return json({storage:'account',guides:rows.map(r=>({id:r.achievement_id,guide:JSON.parse(r.payload),updatedAt:r.updated}))});
+  }catch(e){console.warn('Steam Hub guide storage unavailable',e?.name||'Error');return json({storage:'local',reason:'unavailable',guides:[]})}
+}
+
+// SQLite-backed Durable Object. One isolated store per verified Steam account and game.
+export class GuideStore {
+  constructor(ctx){this.sql=ctx.storage.sql;this.sql.exec("CREATE TABLE IF NOT EXISTS guides (achievement_id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated INTEGER NOT NULL)")}
+  async fetch(request){
+    if(request.method==='POST'){
+      const entries=await request.json(),now=Date.now();
+      const guides=[];
+      for(const entry of entries){
+        this.sql.exec("INSERT INTO guides(achievement_id,payload,updated) VALUES(?,?,?) ON CONFLICT(achievement_id) "+(entry.overwrite?"DO UPDATE SET payload=excluded.payload, updated=excluded.updated":"DO NOTHING"),entry.id,JSON.stringify(entry.guide),now);
+        const row=this.sql.exec("SELECT achievement_id,payload,updated FROM guides WHERE achievement_id=?",entry.id).toArray()[0];
+        if(row)guides.push({id:row.achievement_id,guide:JSON.parse(row.payload),updatedAt:row.updated});
+      }
+      return Response.json({storage:'account',guides});
+    }
+    if(request.method!=='GET')return new Response(null,{status:405});
+    const rows=this.sql.exec("SELECT achievement_id,payload,updated FROM guides").toArray();
+    return Response.json({storage:'account',guides:rows.map(r=>({id:r.achievement_id,guide:JSON.parse(r.payload),updatedAt:r.updated}))});
+  }
+}
+
+export default {async fetch(request,env){let u=new URL(request.url),json=(d,status=200)=>Response.json(d,{status,headers:{'Cache-Control':'no-store'}});try{if(u.pathname==='/api/guides')return await guideLibrary(request,u,env,json);if(u.pathname==='/api/session'||u.pathname.startsWith('/auth/steam/'))return await steamAuth(request,u,env,json);if(u.pathname==='/api/achievements'||u.pathname==='/api/achievement-progress')return await achievementRoute(u,env,json);if(u.pathname==='/health')return json({version:'3.4',database:!!env.DB,steamKeyConfigured:!!env.STEAM_API_KEY});if(u.pathname==='/games'){let q=(u.searchParams.get('q')||'').trim().slice(0,180);if(q.length<2)return json([]);let k=new Request(u.origin+'/__cache/hub-games?'+new URLSearchParams({q})),hit=await caches.default.match(k);if(hit)return json(await hit.json());let direct=q.match(/^\d{1,10}$/)?.[0]||q.match(/steampowered\.com\/app\/(\d{1,10})/i)?.[1],out;if(direct){let d=await req('https://store.steampowered.com/api/appdetails?'+new URLSearchParams({appids:direct,l:'brazilian'}));let g=d[direct]?.data;out=g?[{id:Number(direct),name:g.name}]:[]}else{let d=await req('https://store.steampowered.com/api/storesearch/?'+new URLSearchParams({term:q,l:'brazilian',cc:'BR'}));out=(d.items||[]).filter(x=>x.type==='app').map(x=>({id:x.id,name:x.name}))}try{await caches.default.put(k,Response.json(out,{headers:{'Cache-Control':'public, max-age=900'}}))}catch{}return json(out)}if(u.pathname==='/search'){let nick=(u.searchParams.get('nick')||'').trim(),appid=u.searchParams.get('appid')||'',mode=u.searchParams.get('mode');if(nick.length<2||nick.length>180||!/^\d{1,10}$/.test(appid))return json({error:'Informe nick e jogo válidos.'},400);if(!env.STEAM_API_KEY)return json({error:'Configure o segredo STEAM_API_KEY no Cloudflare.'},503);let cacheKey=new Request(u.origin+'/__cache/search?'+new URLSearchParams({nick,appid,mode:mode||'either'}));let cached=env.DB?null:await caches.default.match(cacheKey);if(cached)return json(await cached.json());let data=env.DB?await hybrid(env.DB,nick,appid,mode,env.STEAM_API_KEY):await search(nick,appid,mode,env.STEAM_API_KEY);if(!env.DB)data.warnings.push('Banco D1 ainda não conectado.');if(!env.DB&&!data.warnings.some(w=>w.includes('HTTP 429')||w.includes('pausa preventiva'))){await caches.default.put(cacheKey,Response.json(data,{headers:{'Cache-Control':'public, max-age=90'}}))}return json(data)}return env.ASSETS.fetch(request)}catch(e){if(e instanceof SearchBusy)return json({error:e.message,code:'SEARCH_BUSY'},409);if(e instanceof SteamRateLimit)return Response.json({error:e.message,retryAfter:e.seconds,source:e.source,code:e.cached?'LOCAL_COOLDOWN':'STEAM_HTTP_429'},{status:429,headers:{'Retry-After':String(e.seconds),'Cache-Control':'no-store'}});return json({error:e.message},502)}}};
 

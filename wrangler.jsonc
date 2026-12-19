@@ -12,5 +12,21 @@
     "required": [
       "STEAM_API_KEY"
     ]
-  }
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "GUIDE_STORE",
+        "class_name": "GuideStore"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "guide_store_v1",
+      "new_sqlite_classes": [
+        "GuideStore"
+      ]
+    }
+  ]
 }

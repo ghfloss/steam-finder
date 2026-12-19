@@ -46,3 +46,6 @@ aleatório recomendado) ou a chave STEAM_API_KEY existente por padrão.
 Alterar o segredo invalida sessões existentes. O login exige HTTPS.
 O perfil e os detalhes de jogos continuam sujeitos às regras de privacidade
 da Steam; autenticar não dá acesso automático a jogos privados.
+
+## Guias de IA persistentes
+A configuração cria automaticamente o Durable Object SQLite `GuideStore` no deploy, usando a migração `guide_store_v1`. Cada objeto isola uma conta Steam e um AppID. A API não recebe a chave Steam no navegador. O guia é inserido apenas se não existir; a ação "Atualizar IA" é a única que permite substituí-lo. Avaliar a história grava os estados separadamente e não altera orientações existentes. O navegador salva uma cópia por jogo (inclusive para visitantes; se o servidor estiver indisponível, ela é mantida). Entrar com Steam permite recuperar e migrar os guias locais para a conta. D1 é alternativa quando explicitamente vinculado e o Durable Object não está disponível. A aplicação mantém as análises no PC e envia apenas os guias resultantes para armazenamento. O deploy deve aplicar a migração; não remova a classe ou sua migração após publicar.
