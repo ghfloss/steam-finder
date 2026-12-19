@@ -268,7 +268,7 @@ async function geminiRoute(request,u,env,json){
    const maxOutputTokens=Math.min(8192,Math.max(1024,Math.round(Number(body.maxTokens)||1024)*3));
    const generationConfig={temperature:Math.max(0,Math.min(1,Number(body.temperature)||0)),maxOutputTokens,responseMimeType:'application/json'};
    const data=await geminiRequest('models/'+model+':generateContent',key,{contents:[{role:'user',parts:[{text:prompt}]}],generationConfig});
-   return json(unpackGemini(data))
+   return json({...unpackGemini(data),provider:'gemini',model})
  }catch(e){return json({error:e?.status?geminiFailure(e.status):e?.name==='TimeoutError'||e?.name==='AbortError'?'O Google Gemini demorou demais para responder.':'Não foi possível concluir a operação com o Gemini. Confira a chave e o modelo.'},e?.status||502)}
 }
 
