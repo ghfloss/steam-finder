@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import worker from './worker.js';
+let cache=new Map();globalThis.caches={default:{match:async req=>cache.get(req.url)?.clone(),put:async(req,res)=>cache.set(req.url,res.clone())}};
+let calls=[];
+globalThis.fetch=async url=>{calls.push(String(url));let u=new URL(url);if(u.pathname.includes('GetSchemaForGame'))return Response.json({game:{availableGameStats:{achievements:[{name:'first',displayName:'Primeiro',description:'Complete o tutorial',icon:'https://test.com/i'}]}}});if(u.pathname.includes('GetGlobalAchievementPercentagesForApp'))return Response.json({achievementpercentages:{achievements:[{name:'first',percent:88.5}]}});if(u.pathname.includes('GetPlayerAchievements'))return Response.json({playerstats:{success:true,achievements:[{apiname:'first',achieved:1}]}});if(u.pathname.includes('storesearch'))return Response.json({items:[{type:'app',id:1,name:'Teste'}]});throw Error('unexpected fetch')};
+const env={STEAM_API_KEY:'test-secret',ASSETS:{fetch:()=>new Response('asset')}};
+const route=path=>worker.fetch(new Request('https://test.workers.dev'+path),env);
+const achievements=await route('/achievements?appid=123');assert.equal(achievements.status,200);const data=await achievements.json();assert.equal(data.rows[0].percent,88.5);assert(!JSON.stringify(data).includes('test-secret'));
+await route('/achievements?appid=123');assert.equal(calls.length,2);
+const progress=await route('/achievement-progress?appid=123&steamid=76561190000000000');assert.deepEqual(await progress.json(),['first']);
+assert.equal((await route('/achievements?appid=abc')).status,400);
+assert.deepEqual(await (await route('/games?q=Teste')).json(),[{id:1,name:'Teste'}]);
+assert.equal(await (await route('/finder.html')).text(),'asset');
+assert.equal((await worker.fetch(new Request('https://test.workers.dev/achievements?appid=123'),{})).status,503);
+console.log('7 verificações OK');
