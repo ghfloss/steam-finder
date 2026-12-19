@@ -11,5 +11,5 @@ globalThis.fetch=async u=>{
 };
 const env={STEAM_API_KEY:'test',ASSETS:{fetch:()=>new Response('asset')}};
 const get=()=>worker.fetch(new Request('https://test.workers.dev/api/achievements?appid=123'),env);
-const r=await get(),d=await r.json();assert.equal(r.status,200);assert.equal(d.descriptionVersion,2);assert.equal(d.rows[0].description,'Complete o tutorial');assert.equal(d.rows[1].description,'Encontre a passagem secreta');assert.equal(d.rows[1].id,'secret');assert.equal(d.rows[2].description,'Complete the secret quest');assert.equal(d.rows[2].descriptionLanguage,'english');assert.equal(calls.length,4);await get();assert.equal(calls.length,4);
+const r=await get(),d=await r.json();assert.equal(r.status,200);assert.equal(d.descriptionVersion,3);assert.equal(d.rows[0].description,'Complete o tutorial');assert.equal(d.rows[1].description,'Encontre a passagem secreta');assert.equal(d.rows[1].id,'secret');assert.equal(d.rows[2].description,'Complete the secret quest');assert.equal(d.rows[2].descriptionLanguage,'english');assert.equal(calls.length,4);await get();assert.equal(calls.length,4);
 console.log('Descrições PT-BR, inglês, IDs e cache OK');

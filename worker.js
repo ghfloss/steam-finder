@@ -30,7 +30,7 @@ async function achievementRoute(u,env,json){
   if(!/^\d{1,10}$/.test(appid)||progress&&!/^\d{17}$/.test(steamid))return json({error:'Informe um jogo e, para sincronizar, um SteamID64 válido.'},400);
   if(!env.STEAM_API_KEY)return json({error:'Configure o segredo STEAM_API_KEY no Cloudflare.'},503);
   const params=new URLSearchParams({appid});if(progress)params.set('steamid',steamid);
-  const cacheKey=new Request(u.origin+'/__cache/hub-v2'+u.pathname+'?'+params);
+  const cacheKey=new Request(u.origin+'/__cache/hub-v3'+u.pathname+'?'+params);
   const hit=await caches.default.match(cacheKey);if(hit)return json(await hit.json());
   if(env.DB){try{const rows=(await env.DB.prepare("SELECT id,until FROM finder_control WHERE id='cooldown:api.steampowered.com' AND until>?").bind(Date.now()).all()).results;for(const row of rows)cooldowns.set('api.steampowered.com',Math.max(cooldowns.get('api.steampowered.com')||0,row.until))}catch{}}
   const root='https://api.steampowered.com/ISteamUserStats/';
@@ -49,11 +49,21 @@ async function achievementRoute(u,env,json){
       // The display-oriented Steam endpoint often supplies hidden achievement descriptions omitted by GetSchemaForGame.
       let supplementalAvailable=true;
       for(const language of ['brazilian','english']){
-        if(!rows.some(a=>!a.description))break;
+        if(language==='english'&&!rows.some(a=>!a.description))break;
         if(!supplementalAvailable)break;
         try{
           const extra=await req('https://api.steampowered.com/IPlayerService/GetGameAchievements/v1/?'+new URLSearchParams({key:env.STEAM_API_KEY,appid,language}));
-          const list=extra.response?.achievements||extra.achievements||[];
+          const payload=extra.response||extra;
+          const list=payload.achievements||[];
+          const groups=new Map((payload.groups||[]).filter(g=>Number.isInteger(Number(g.groupid))&&/^\d{1,10}$/.test(String(g.dlcappid))&&Number(g.dlcappid)>0&&String(g.dlcappid)!==appid&&g.archived!==true&&g.developeronly!==true).map(g=>[String(g.groupid),g]));
+          const byAchievement=new Map(list.filter(a=>typeof a.internal_name==='string').map(a=>[a.internal_name.toUpperCase(),a]));
+          // Match official achievement IDs to Steam's explicit DLC sets, never guess from names.
+          for(const row of rows){
+            if(row.dlc)continue;
+            const detail=byAchievement.get(String(row.id).toUpperCase());
+            const group=detail&&groups.get(String(detail.groupid));
+            if(group&&group.localized_name){const id=String(group.dlcappid);row.dlc={id,name:String(group.localized_name),image:'https://cdn.cloudflare.steamstatic.com/steam/apps/'+id+'/header.jpg'}}
+          }
           const descriptions=new Map(list.filter(a=>typeof a.internal_name==='string'&&typeof a.localized_desc==='string'&&a.localized_desc.trim()).map(a=>[a.internal_name.toUpperCase(),a.localized_desc.trim()]));
           for(const row of rows){if(!row.description&&descriptions.has(String(row.id).toUpperCase())){row.description=descriptions.get(String(row.id).toUpperCase());row.descriptionLanguage=language}}
         }catch(e){
@@ -70,7 +80,7 @@ async function achievementRoute(u,env,json){
           for(const row of rows){if(!row.description&&byId.has(String(row.id).toUpperCase())){row.description=byId.get(String(row.id).toUpperCase());row.descriptionLanguage='english'}}
         }catch(e){console.warn('Steam English achievement descriptions unavailable')}
       }
-      data={source:'Steam Web API',descriptionVersion:2,rows};
+      data={source:'Steam Web API',descriptionVersion:3,rows};
     }
   }catch(e){
     if(env.DB&&e instanceof SteamRateLimit&&!e.cached){try{await env.DB.prepare("INSERT INTO finder_control(id,until,token) VALUES(?,?,'') ON CONFLICT(id) DO UPDATE SET until=max(until,excluded.until)").bind('cooldown:'+e.source,e.until).run()}catch{}}
