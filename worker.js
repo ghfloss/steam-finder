@@ -55,4 +55,62 @@ async function achievementRoute(u,env,json){
   return json(data);
 }
 
-export default {async fetch(request,env){let u=new URL(request.url),json=(d,status=200)=>Response.json(d,{status,headers:{'Cache-Control':'no-store'}});try{if(u.pathname==='/api/achievements'||u.pathname==='/api/achievement-progress')return await achievementRoute(u,env,json);if(u.pathname==='/health')return json({version:'3.1',database:!!env.DB,steamKeyConfigured:!!env.STEAM_API_KEY});if(u.pathname==='/games'){let q=(u.searchParams.get('q')||'').trim().slice(0,180);if(q.length<2)return json([]);let k=new Request(u.origin+'/__cache/hub-games?'+new URLSearchParams({q})),hit=await caches.default.match(k);if(hit)return json(await hit.json());let direct=q.match(/^\d{1,10}$/)?.[0]||q.match(/steampowered\.com\/app\/(\d{1,10})/i)?.[1],out;if(direct){let d=await req('https://store.steampowered.com/api/appdetails?'+new URLSearchParams({appids:direct,l:'brazilian'}));let g=d[direct]?.data;out=g?[{id:Number(direct),name:g.name}]:[]}else{let d=await req('https://store.steampowered.com/api/storesearch/?'+new URLSearchParams({term:q,l:'brazilian',cc:'BR'}));out=(d.items||[]).filter(x=>x.type==='app').map(x=>({id:x.id,name:x.name}))}try{await caches.default.put(k,Response.json(out,{headers:{'Cache-Control':'public, max-age=900'}}))}catch{}return json(out)}if(u.pathname==='/search'){let nick=(u.searchParams.get('nick')||'').trim(),appid=u.searchParams.get('appid')||'',mode=u.searchParams.get('mode');if(nick.length<2||nick.length>180||!/^\d{1,10}$/.test(appid))return json({error:'Informe nick e jogo válidos.'},400);if(!env.STEAM_API_KEY)return json({error:'Configure o segredo STEAM_API_KEY no Cloudflare.'},503);let cacheKey=new Request(u.origin+'/__cache/search?'+new URLSearchParams({nick,appid,mode:mode||'either'}));let cached=env.DB?null:await caches.default.match(cacheKey);if(cached)return json(await cached.json());let data=env.DB?await hybrid(env.DB,nick,appid,mode,env.STEAM_API_KEY):await search(nick,appid,mode,env.STEAM_API_KEY);if(!env.DB)data.warnings.push('Banco D1 ainda não conectado.');if(!env.DB&&!data.warnings.some(w=>w.includes('HTTP 429')||w.includes('pausa preventiva'))){await caches.default.put(cacheKey,Response.json(data,{headers:{'Cache-Control':'public, max-age=90'}}))}return json(data)}return env.ASSETS.fetch(request)}catch(e){if(e instanceof SearchBusy)return json({error:e.message,code:'SEARCH_BUSY'},409);if(e instanceof SteamRateLimit)return Response.json({error:e.message,retryAfter:e.seconds,source:e.source,code:e.cached?'LOCAL_COOLDOWN':'STEAM_HTTP_429'},{status:429,headers:{'Retry-After':String(e.seconds),'Cache-Control':'no-store'}});return json({error:e.message},502)}}};
+// Steam OpenID 2.0: validate the provider's assertion before issuing a signed session.
+const OPENID_ENDPOINT='https://steamcommunity.com/openid/login';
+const SESSION_COOKIE='__Host-steamhub-session', STATE_COOKIE='__Host-steamhub-state';
+const AUTH_NS='http://specs.openid.net/auth/2.0';
+const AUTH_TTL=7*24*60*60;
+const textEncoder=new TextEncoder();
+function authSecret(env){return env.STEAM_SESSION_SECRET||env.STEAM_API_KEY||''}
+function b64url(bytes){return btoa(String.fromCharCode(...bytes)).replace(/=+$/,'').replace(/\+/g,'-').replace(/\//g,'_')}
+function unb64url(value){if(!/^[\w-]+$/.test(value))throw Error('Invalid token');return Uint8Array.from(atob(value.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(value.length/4)*4,'=')),c=>c.charCodeAt(0))}
+async function authKey(env,purpose){return crypto.subtle.importKey('raw',textEncoder.encode('steam-hub/v1/'+purpose+':'+authSecret(env)),{name:'HMAC',hash:'SHA-256'},false,['sign','verify'])}
+async function signToken(env,purpose,value){let payload=b64url(textEncoder.encode(JSON.stringify(value))),signature=await crypto.subtle.sign('HMAC',await authKey(env,purpose),textEncoder.encode(payload));return payload+'.'+b64url(new Uint8Array(signature))}
+async function readToken(env,purpose,token){try{if(!authSecret(env)||!token||token.length>3800)return null;let parts=token.split('.');if(parts.length!==2)return null;let [payload,signature]=parts;if(!await crypto.subtle.verify('HMAC',await authKey(env,purpose),unb64url(signature),textEncoder.encode(payload)))return null;let value=JSON.parse(new TextDecoder().decode(unb64url(payload)));return Number.isFinite(value.exp)&&value.exp>Date.now()?value:null}catch{return null}}
+function getCookie(request,name){return (request.headers.get('Cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(name+'='))?.slice(name.length+1)||''}
+function authCookie(name,value,age){return name+'='+value+'; Path=/; Max-Age='+age+'; HttpOnly; Secure; SameSite=Lax'}
+function authRedirect(url,cookies=[]){const headers=new Headers({'Location':url,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});for(const c of cookies)headers.append('Set-Cookie',c);return new Response(null,{status:303,headers})}
+function allowedNext(value){return ['/','/finder','/finder.html','/achievements','/achievements.html'].includes(value)?value:'/'}
+async function sessionFrom(request,env){let p=await readToken(env,'session',getCookie(request,SESSION_COOKIE));return p&&/^\d{17}$/.test(p.steamid)&&typeof p.name==='string'?p:null}
+async function steamAuth(request,u,env,json){
+  const path=u.pathname;
+  if(path==='/api/session'){if(request.method!=='GET')return json({error:'Método inválido.'},405);let session=await sessionFrom(request,env);return json(session?{authenticated:true,steamid:session.steamid,name:session.name,avatar:session.avatar}:{authenticated:false})}
+  if(path==='/auth/steam/logout'){
+    if(request.method!=='POST'||request.headers.get('Origin')!==u.origin)return json({error:'Solicitação inválida.'},403);
+    return new Response(JSON.stringify({ok:true}),{headers:{'Content-Type':'application/json','Cache-Control':'no-store','Set-Cookie':authCookie(SESSION_COOKIE,'',0)}})
+  }
+  if(request.method!=='GET')return json({error:'Método inválido.'},405);
+  if(!authSecret(env))return json({error:'Configure STEAM_API_KEY ou STEAM_SESSION_SECRET no Cloudflare.'},503);
+  if(u.protocol!=='https:')return json({error:'O login Steam exige HTTPS.'},400);
+  if(path==='/auth/steam/login'){
+    let state=b64url(crypto.getRandomValues(new Uint8Array(24))),next=allowedNext(u.searchParams.get('next')),returnTo=u.origin+'/auth/steam/callback?state='+state;
+    let token=await signToken(env,'state',{state,next,exp:Date.now()+10*60*1000});
+    const params=new URLSearchParams({'openid.ns':AUTH_NS,'openid.mode':'checkid_setup','openid.return_to':returnTo,'openid.realm':u.origin+'/','openid.identity':AUTH_NS+'/identifier_select','openid.claimed_id':AUTH_NS+'/identifier_select'});
+    return authRedirect(OPENID_ENDPOINT+'?'+params,[authCookie(STATE_COOKIE,token,600)])
+  }
+  if(path!=='/auth/steam/callback')return json({error:'Rota inválida.'},404);
+  const txn=await readToken(env,'state',getCookie(request,STATE_COOKIE));
+  const reject=msg=>authRedirect(allowedNext(txn?.next)+'?login='+encodeURIComponent(msg),[authCookie(STATE_COOKIE,'',0)]);
+  const q=u.searchParams;
+  if(!txn||q.get('state')!==txn.state)return reject('expired');
+  if(q.get('openid.mode')==='cancel')return reject('cancelled');
+  const required=['ns','mode','op_endpoint','claimed_id','identity','return_to','response_nonce','assoc_handle','signed','sig'];
+  if(required.some(k=>q.getAll('openid.'+k).length!==1))return reject('invalid');
+  if(q.get('openid.ns')!==AUTH_NS||q.get('openid.mode')!=='id_res'||q.get('openid.op_endpoint')!==OPENID_ENDPOINT)return reject('invalid');
+  const identity=q.get('openid.claimed_id'),match=identity.match(/^https?:\/\/steamcommunity\.com\/openid\/id\/(\d{17})$/);
+  if(!match||identity!==q.get('openid.identity')||q.get('openid.return_to')!==u.origin+'/auth/steam/callback?state='+txn.state)return reject('invalid');
+  const signed=new Set(q.get('openid.signed').split(','));
+  if(['op_endpoint','claimed_id','identity','return_to','response_nonce','assoc_handle'].some(k=>!signed.has(k)))return reject('invalid');
+  const nonce=q.get('openid.response_nonce'),stamp=Date.parse(nonce.slice(0,20));
+  if(!Number.isFinite(stamp)||Math.abs(Date.now()-stamp)>10*60*1000)return reject('expired');
+  const params=new URLSearchParams();for(const [key,value] of q){if(key.startsWith('openid.'))params.append(key,value)}params.set('openid.mode','check_authentication');
+  let check;
+  try{check=await fetch(OPENID_ENDPOINT,{method:'POST',body:params,headers:{'Content-Type':'application/x-www-form-urlencoded'},redirect:'error',signal:AbortSignal.timeout(15000)});if(!check.ok||!(await check.text()).split(/\r?\n/).some(line=>line.trim()==='is_valid:true'))return reject('invalid')}catch{return reject('unavailable')}
+  let steamid=match[1], name='Steam '+steamid.slice(-8),avatar='';
+  if(env.STEAM_API_KEY){try{const result=await req('https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?'+new URLSearchParams({key:env.STEAM_API_KEY,steamids:steamid}));const p=result.response?.players?.find(p=>p.steamid===steamid);if(p){name=String(p.personaname||name).slice(0,120);let url=new URL(p.avatarfull);if(url.protocol==='https:'&&url.href.length<512)avatar=url.href}}catch{}}
+  const session=await signToken(env,'session',{steamid,name,avatar,exp:Date.now()+AUTH_TTL*1000});
+  return authRedirect(allowedNext(txn.next),[authCookie(STATE_COOKIE,'',0),authCookie(SESSION_COOKIE,session,AUTH_TTL)]);
+}
+
+export default {async fetch(request,env){let u=new URL(request.url),json=(d,status=200)=>Response.json(d,{status,headers:{'Cache-Control':'no-store'}});try{if(u.pathname==='/api/session'||u.pathname.startsWith('/auth/steam/'))return await steamAuth(request,u,env,json);if(u.pathname==='/api/achievements'||u.pathname==='/api/achievement-progress')return await achievementRoute(u,env,json);if(u.pathname==='/health')return json({version:'3.2',database:!!env.DB,steamKeyConfigured:!!env.STEAM_API_KEY});if(u.pathname==='/games'){let q=(u.searchParams.get('q')||'').trim().slice(0,180);if(q.length<2)return json([]);let k=new Request(u.origin+'/__cache/hub-games?'+new URLSearchParams({q})),hit=await caches.default.match(k);if(hit)return json(await hit.json());let direct=q.match(/^\d{1,10}$/)?.[0]||q.match(/steampowered\.com\/app\/(\d{1,10})/i)?.[1],out;if(direct){let d=await req('https://store.steampowered.com/api/appdetails?'+new URLSearchParams({appids:direct,l:'brazilian'}));let g=d[direct]?.data;out=g?[{id:Number(direct),name:g.name}]:[]}else{let d=await req('https://store.steampowered.com/api/storesearch/?'+new URLSearchParams({term:q,l:'brazilian',cc:'BR'}));out=(d.items||[]).filter(x=>x.type==='app').map(x=>({id:x.id,name:x.name}))}try{await caches.default.put(k,Response.json(out,{headers:{'Cache-Control':'public, max-age=900'}}))}catch{}return json(out)}if(u.pathname==='/search'){let nick=(u.searchParams.get('nick')||'').trim(),appid=u.searchParams.get('appid')||'',mode=u.searchParams.get('mode');if(nick.length<2||nick.length>180||!/^\d{1,10}$/.test(appid))return json({error:'Informe nick e jogo válidos.'},400);if(!env.STEAM_API_KEY)return json({error:'Configure o segredo STEAM_API_KEY no Cloudflare.'},503);let cacheKey=new Request(u.origin+'/__cache/search?'+new URLSearchParams({nick,appid,mode:mode||'either'}));let cached=env.DB?null:await caches.default.match(cacheKey);if(cached)return json(await cached.json());let data=env.DB?await hybrid(env.DB,nick,appid,mode,env.STEAM_API_KEY):await search(nick,appid,mode,env.STEAM_API_KEY);if(!env.DB)data.warnings.push('Banco D1 ainda não conectado.');if(!env.DB&&!data.warnings.some(w=>w.includes('HTTP 429')||w.includes('pausa preventiva'))){await caches.default.put(cacheKey,Response.json(data,{headers:{'Cache-Control':'public, max-age=90'}}))}return json(data)}return env.ASSETS.fetch(request)}catch(e){if(e instanceof SearchBusy)return json({error:e.message,code:'SEARCH_BUSY'},409);if(e instanceof SteamRateLimit)return Response.json({error:e.message,retryAfter:e.seconds,source:e.source,code:e.cached?'LOCAL_COOLDOWN':'STEAM_HTTP_429'},{status:429,headers:{'Retry-After':String(e.seconds),'Cache-Control':'no-store'}});return json({error:e.message},502)}}};
+

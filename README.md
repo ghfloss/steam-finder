@@ -33,3 +33,16 @@ As análises e marcações manuais ficam no armazenamento do navegador.
 A atualização da página depende do deploy Cloudflare associado ao repositório.
 
 Teste local sem Steam real: `node smoke.mjs`.
+
+
+## Login Steam (v3.2)
+O cabeçalho compartilhado oferece login oficial Steam via OpenID 2.0. A
+resposta é validada diretamente com a Steam antes da emissão de um cookie
+HttpOnly, Secure, SameSite=Lax, assinado e com validade de 7 dias.
+Não coleta senhas. A identidade conectada preenche o SteamID64 da
+sincronização de conquistas e separa as marcações manuais por conta.
+Para assinar a sessão, o Worker usa STEAM_SESSION_SECRET (opcional, segredo
+aleatório recomendado) ou a chave STEAM_API_KEY existente por padrão.
+Alterar o segredo invalida sessões existentes. O login exige HTTPS.
+O perfil e os detalhes de jogos continuam sujeitos às regras de privacidade
+da Steam; autenticar não dá acesso automático a jogos privados.
