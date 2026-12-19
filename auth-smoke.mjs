@@ -5,8 +5,8 @@ const env={STEAM_API_KEY:'test-key',ASSETS:{fetch:()=>new Response('asset')}};
 const req=(path,options={})=>worker.fetch(new Request(base+path,options),env);
 const getCookies=r=>r.headers.getSetCookie();
 const cookie=(r,name)=>getCookies(r).find(c=>c.startsWith(name+'=')).split(';')[0];
-let providerCalls=0;
-globalThis.fetch=async (url,opts)=>{if(String(url)==='https://steamcommunity.com/openid/login'){providerCalls++;assert.equal(opts.body.get('openid.mode'),'check_authentication');return new Response('ns:http://specs.openid.net/auth/2.0\nis_valid:true\n')}if(String(url).includes('GetPlayerSummaries'))return Response.json({response:{players:[{steamid:'76561190000000000',personaname:'Gabriel',avatarfull:'https://example.com/avatar.jpg'}]}});throw Error('Unexpected upstream')};
+let providerCalls=0, providerStatus=200;
+globalThis.fetch=async (url,opts)=>{if(String(url)==='https://steamcommunity.com/openid/login'){providerCalls++;assert.equal(opts.redirect,'manual');if(providerStatus!==200)return new Response('',{status:providerStatus});assert.equal(opts.body.get('openid.mode'),'check_authentication');return new Response('ns:http://specs.openid.net/auth/2.0\nis_valid:true\n')}if(String(url).includes('GetPlayerSummaries'))return Response.json({response:{players:[{steamid:'76561190000000000',personaname:'Gabriel',avatarfull:'https://example.com/avatar.jpg'}]}});throw Error('Unexpected upstream')};
 assert.deepEqual(await (await req('/api/session')).json(),{authenticated:false});
 const login=await req('/auth/steam/login?next=/achievements');
 assert.equal(login.status,303);
@@ -28,4 +28,7 @@ const noState=await req(cb.pathname+cb.search);assert.match(noState.headers.get(
 assert.equal((await req('/auth/steam/logout',{method:'POST',headers:{Origin:'https://evil.example',Cookie:sessionCookie}})).status,403);
 const logout=await req('/auth/steam/logout',{method:'POST',headers:{Origin:base,Cookie:sessionCookie}});assert.equal(logout.status,200);assert.match(getCookies(logout)[0],/Max-Age=0/);
 const redirect=await req('/auth/steam/login?next=https://evil.example');assert.equal(redirect.status,303);
+providerStatus=429;assert.match((await req(cb.pathname+cb.search,{headers:{Cookie:stateCookie}})).headers.get('Location'),/login=rate_limited/);
+providerStatus=302;assert.match((await req(cb.pathname+cb.search,{headers:{Cookie:stateCookie}})).headers.get('Location'),/login=redirect/);
+providerStatus=503;assert.match((await req(cb.pathname+cb.search,{headers:{Cookie:stateCookie}})).headers.get('Location'),/login=http_503/);
 console.log('Login: verificações de sessão, callback, assinatura e logout OK');
